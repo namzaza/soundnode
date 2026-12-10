@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="author" content="น้ำ กรวิชญ์">
+  <title>SoundNode — ห้องแล็บฟิสิกส์เสียง</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ============ แถบบน ============ -->
+  <header id="top">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"> 
+        <path d="M5 6 C11 6 9 16 17 16" stroke="#9a9aa6" stroke-width="1.4" fill="none"/>
+        <rect x="1" y="3" width="7" height="6" rx="1.5" fill="#e8568c"/>
+        <rect x="14" y="13" width="7" height="6" rx="1.5" fill="#a6d34a"/>
+        <rect x="14" y="3" width="7" height="6" rx="1.5" fill="#ff8a4c"/>
+      </svg>
+      <span class="name">SoundNode</span>
+      <span class="sub">ห้องแล็บฟิสิกส์เสียง</span>
+      <span class="by">โดย น้ำ กรวิชญ์</span>
+    </div>
+    <div class="spacer"></div>
+    <button id="power" class="pill power" title="เปิด/ปิดเสียง (Space)"><span class="led"></span><span class="lbl">▶ เริ่มเสียง</span></button>
+    <label class="mvol" title="ระดับเสียงหลัก (มีตัวจำกัดเสียงป้องกันเสียงดังเกิน)">
+      <span>เสียงหลัก</span>
+      <input id="master" class="rng" type="range" min="0" max="1" step="0.01" value="0.35">
+    </label>
+    <div class="sep"></div>
+    <button class="pill" id="btnSync" title="ให้ตัวกำเนิดคลื่นทุกตัวเริ่มพร้อมกัน เพื่อจัดเฟสใหม่">⟲ ซิงก์เฟส</button>
+    <button class="pill ghost" id="btnClear" title="ล้างกราฟทั้งหมด (เลิกทำได้ด้วย Ctrl+Z)">ล้าง</button>
+    <input id="fileIn" type="file" accept=".json,application/json" hidden>
+    <span id="sr" class="sr">—</span>
+  </header>
+
+  <main id="main">
+    <!-- ============ แผงซ้าย ============ -->
+    <aside id="left">
+      <section>
+        <h3>การทดลอง <span>กดเลข 1–9, 0</span></h3>
+        <div id="presets"></div>
+      </section>
+      <section>
+        <h3>ตัวแปรของกราฟ <button id="addVar" class="addvar" title="เพิ่มตัวแปร">+ เพิ่ม</button></h3>
+        <div id="vars"></div>
+        <h4 class="subh">ตัวแปรเฉพาะที่ <span>อ่านอย่างเดียว · ไม่บันทึก</span></h4>
+        <div id="locals"></div>
+      </section>
+      <section>
+        <h3>โหนด <span>คลิกหรือลากลงกราฟ</span></h3>
+        <div id="palette"></div>
+      </section>
+    </aside>
+
+    <!-- ============ พื้นที่กราฟ ============ -->
+    <div id="canvas">
+      <!-- ลายน้ำมุมล่างขวา -->
+      <div id="wm" aria-hidden="true"><b>โหนดกราฟเสียง</b><span>SoundNode · ห้องแล็บฟิสิกส์เสียง · โดย น้ำ กรวิชญ์</span></div>
+      <div id="world">
+        <svg id="wires"><g id="wg"></g><g id="wl"></g><path id="tmp" class="wire tmp" style="display:none"/></svg>
+      </div>
+      <div id="marquee" hidden></div>
+      <div id="hint"><b>ลากพื้นที่ว่าง</b> เลือกหลายโหนด · <b>Shift+คลิก</b> เลือกเพิ่ม · <b>คลิกขวาค้างลาก</b> เลื่อนมุมมอง · <b>คลิกขวา</b> เมนู · <b>▶</b> ลำดับการทำงาน <b>◆</b> ค่าตัวเลข <b>●</b> เสียง</div>
+      <div id="selinfo" hidden></div>
+      <div id="recpill" hidden><i></i>กำลังอัดเสียง <b id="recTime">0:00</b><button id="recStop" title="หยุดและบันทึกเป็นไฟล์ WAV (R)">หยุดและบันทึก</button><button id="recCancel" class="x" title="ยกเลิก ไม่บันทึก">×</button></div>
+      <div id="menu" class="menu" hidden></div>
+      <div id="pop" class="pop" hidden></div>
+      <div id="help" hidden></div>
+      <!-- ปุ่มซ่อน/แสดงแผงที่ขอบซ้าย-ขวา -->
+      <button id="edgeL" class="edge l" title="ซ่อนแผงซ้าย ( [ )"><svg viewBox="0 0 10 20"><path d="M7 5 L3 10 L7 15"/></svg></button>
+      <button id="edgeR" class="edge r" title="ซ่อนแผงขวา ( ] )"><svg viewBox="0 0 10 20"><path d="M3 5 L7 10 L3 15"/></svg></button>
+
+      <!-- แถบเครื่องมือล่าง -->
+      <div id="dock">
+        <button data-a="fit" title="จัดมุมมองให้พอดีจอ (F)"><svg viewBox="0 0 20 20"><path d="M5 4 V16 M9 10 H16 M12 7 L9 10 L12 13"/></svg></button>
+        <i class="dsep"></i>
+        <button data-a="note" title="เพิ่มกล่องความคิดเห็น"><svg viewBox="0 0 20 20"><path d="M4 5 a2 2 0 0 1 2 -2 H14 a2 2 0 0 1 2 2 V11 a2 2 0 0 1 -2 2 H9 L5.5 16 V13 H6 a2 2 0 0 1 -2 -2 Z"/><path class="f" d="M7 8 h1 M10 8 h1 M13 8 h0.01"/></svg></button>
+        <button data-a="find" title="ค้นหาโหนดในกราฟ (Ctrl+F)"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 L16.5 16.5"/></svg></button>
+        <button data-a="full" title="กราฟเต็มพื้นที่ — ซ่อน/แสดงแผงซ้ายและขวาพร้อมกัน ( \ )"><svg viewBox="0 0 20 20"><path d="M3 7 V3 H7 M13 3 H17 V7 M17 13 V17 H13 M7 17 H3 V13"/></svg></button>
+        <button data-a="vars" class="on" title="แสดง/ซ่อนแผงซ้าย: การทดลองและตัวแปร ( [ )"><svg viewBox="0 0 20 20"><path d="M3 4 H8 V9 H3 Z M3 9 V15 H6"/><text x="8.5" y="16" font-size="8.5" font-family="JetBrains Mono, monospace" stroke="none" fill="currentColor">{x}</text></svg></button>
+        <button data-a="flow" id="btnFlow" title="แสดงการไหล: ทิศทางสัญญาณ ค่าบนเส้น และลำดับการทำงาน (L)"><svg viewBox="0 0 20 20"><circle cx="5.5" cy="14.5" r="1.6" class="f"/><path d="M4 9.5 a6 6 0 0 1 6.5 6.5 M4 5 a10.5 10.5 0 0 1 11 11"/></svg></button>
+        <button data-a="right" class="on" title="แสดง/ซ่อนแผงขวา: คำอธิบายและบันทึก ( ] )"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M12 4 V16 M14 7.5 H15.5 M14 10 H15.5"/></svg></button>
+        <button data-a="log" title="บันทึก (Log) และจอภาพสเปกตรัมสด — แสดงที่แผงขวา"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M6 8 L8.5 10 L6 12 M10 12.5 H14"/></svg></button>
+        <i class="dsep"></i>
+        <button data-a="zoom" class="zoom" title="ระดับการซูม"><span id="zv">100%</span><svg viewBox="0 0 20 20" class="car"><path class="f" d="M6 8 H14 L10 13 Z"/></svg></button>
+        <i class="dsep"></i>
+        <button data-a="hist" class="hist" title="ประวัติการแก้ไข"><svg viewBox="0 0 20 20"><path d="M5 3 H12 L15 6 V16 H5 Z"/><circle cx="12" cy="13" r="3.2" fill="#232328"/><path d="M12 11.5 V13 H13.3"/></svg><svg viewBox="0 0 20 20" class="car"><path class="f" d="M6 8 H14 L10 13 Z"/></svg></button>
+        <i class="dsep"></i>
+        <button data-a="undo" title="เลิกทำ (Ctrl+Z)"><svg viewBox="0 0 20 20"><path d="M8 5 L4 9 L8 13 M4 9 H12 a4 4 0 0 1 0 8 H10"/></svg></button>
+        <button data-a="redo" title="ทำซ้ำ (Ctrl+Y)"><svg viewBox="0 0 20 20"><path d="M12 5 L16 9 L12 13 M16 9 H8 a4 4 0 0 0 0 8 H10"/></svg></button>
+        <i class="dsep"></i>
+        <button data-a="save" class="save" title="บันทึกเป็นไฟล์ .json (Ctrl+S) — จุดสีเหลือง = มีการแก้ไขที่ยังไม่บันทึก"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg><i class="dot"></i></button>
+        <button data-a="export" class="export" title="ส่งออก: อัดเสียง WAV (R) · ภาพกราฟ PNG · รายงานการทดลอง PDF (P)"><svg viewBox="0 0 20 20"><path d="M10 3 V12 M6.5 6.5 L10 3 L13.5 6.5 M4 11 V16 H16 V11"/></svg><i class="recdot"></i></button>
+        <button data-a="open" title="เปิดไฟล์การทดลอง .json"><svg viewBox="0 0 20 20"><path d="M4 5 H8 L10 7 H16 V15 H4 Z M10 13 V9 M8 11 L10 9 L12 11"/></svg></button>
+      </div>
+    </div>
+
+    <!-- ============ แผงขวา: คำอธิบาย ============ -->
+    <aside id="right">
+      <div class="rtabs">
+        <button data-t="info" class="on">คำอธิบาย</button>
+        <button data-t="log">บันทึก (Log) <span id="logBadge" hidden>0</span></button>
+      </div>
+      <div id="info"></div>
+      <div id="logPane" hidden>
+        <div class="logbar">
+          <select id="logFilter" class="dd" title="กรองตามระดับ">
+            <option value="all">ทั้งหมด</option><option value="info">ข้อมูล</option><option value="warn">คำเตือน</option><option value="error">ข้อผิดพลาด</option><option value="sys">ระบบ</option>
+          </select>
+          <span id="logCount">0 รายการ</span>
+          <button id="logClear" class="pill ghost" title="ล้างบันทึกทั้งหมด">ล้าง</button>
+        </div>
+        <div id="monitor">
+          <button id="monHead" class="monhead" title="ย่อ/ขยายจอภาพสด"><svg viewBox="0 0 10 10"><path d="M2 3.5 L5 6.5 L8 3.5"/></svg>จอภาพสด <span id="monCount"></span></button>
+          <div id="monList"></div>
+        </div>
+        <div id="logList" data-f="all"><div id="logEmpty">ยังไม่มีบันทึก — ใช้โหนด “พิมพ์สตริง” (หมวดดำเนินการ) เพื่อพิมพ์ข้อความลงที่นี่</div></div>
+      </div>
+    </aside>
+  </main>
+  <div id="toast"></div>
+</div>
+
+<script src="js/nodes.js"></script>
+<script src="js/presets.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

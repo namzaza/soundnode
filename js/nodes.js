@@ -1,0 +1,1252 @@
+/* SoundNode — นิยามโหนดทั้งหมด
+ * โหนดเสียง: create() สร้างกราฟ Web Audio จริง
+ * โหนดค่าตัวเลข: compute() คำนวณทุกเฟรม แล้วส่งค่าไปตามเส้นบาง (พอร์ตรูปเพชร)
+ * พารามิเตอร์ที่มี port จะมีพอร์ตรูปเพชรให้ต่อค่าตัวเลขเข้ามาควบคุมได้
+ */
+(() => {
+  'use strict';
+
+  // ไอคอนหัวโหนด (12×12)
+  const I = (d, fill) => `<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="${d}" ${fill ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"'}/></svg>`;
+  const ICON = {
+    event: I('M7 1 L2.5 7 H6 L5 11 L9.5 5 H6 Z', true),
+    flow: I('M2 6 H5 M5 6 L8 2.5 H10.5 M5 6 L8 9.5 H10.5 M9 1 L10.6 2.5 L9 4 M9 8 L10.6 9.5 L9 11'),
+    action: I('M2 2.5 H10 M2 6 H7 M2 9.5 H5 M8.5 8 L10.5 10 M10.5 8 L8.5 10'),
+    query: I('M5 2 A3 3 0 1 1 5 8 A3 3 0 1 1 5 2 M7.3 7.3 L10.5 10.5'),
+    calc: I('M2 2 H10 V10 H2 Z M2 6 H10 M6 2 V10'),
+    source: I('M1 6 C2.5 1.5 4 1.5 5.5 6 S8.5 10.5 11 6'),
+    process: I('M2 3 H10 M2 9 H10 M4.5 1.5 V4.5 M7.5 7.5 V10.5'),
+    mix: I('M9.5 2 H2.5 L6 6 L2.5 10 H9.5'),
+    analyze: I('M1.5 10.5 H10.5 M3 8 V6 M6 8 V3 M9 8 V5'),
+    output: I('M2 4.5 H4 L7 2 V10 L4 7.5 H2 Z M9 4 C10 5 10 7 9 8'),
+    note: I('M2 2 H10 V8 L7.5 10.5 H2 Z M7.5 10.5 V8 H10'),
+  };
+
+  /* fam: logic = ลอจิกกราฟ (มีเส้นดำเนินการสีขาว) · audio = สัญญาณเสียง
+   * ink = สีตัวอักษรบนหัวโหนด */
+  const CATS = {
+    event:   { fam: 'logic', name: 'จุดเชื่อมอีเวนต์',     th: 'จุดเริ่มการทำงาน',          color: '#e8568c', ink: '#fff' },
+    flow:    { fam: 'logic', name: 'จุดควบคุมการไหล',     th: 'สองสาขา / หลายสาขา',      color: '#ff8a4c', ink: '#fff' },
+    action:  { fam: 'logic', name: 'จุดเชื่อมดำเนินการ',   th: 'ทำงานตามลำดับเส้นขาว',      color: '#a6d34a', ink: '#141a08' },
+    query:   { fam: 'logic', name: 'ค้นหาจุดเชื่อม',       th: 'รับค่าตัวแปร / ค้นหาค่า',    color: '#5563dc', ink: '#fff' },
+    calc:    { fam: 'logic', name: 'จุดเชื่อมการคำนวณ',   th: 'คำนวณ เปรียบเทียบ แปลงค่า',  color: '#1f86c4', ink: '#fff' },
+    source:  { fam: 'audio', name: 'แหล่งเสียง',          th: 'กำเนิดคลื่นเสียง',          color: '#35c2a2', ink: '#07211b' },
+    process: { fam: 'audio', name: 'ประมวลผลเสียง',       th: 'ปรับแต่งสัญญาณเสียง',       color: '#a385f2', ink: '#fff' },
+    mix:     { fam: 'audio', name: 'รวมคลื่น',            th: 'ซ้อนทับคลื่น',               color: '#e3b23c', ink: '#1e1606' },
+    analyze: { fam: 'audio', name: 'วิเคราะห์',            th: 'มองเห็นเสียง',               color: '#8ea3bb', ink: '#10151b' },
+    output:  { fam: 'audio', name: 'เอาต์พุต',             th: 'ส่งเสียงออก',                color: '#dcdaf4', ink: '#16151f' },
+    note:    { fam: 'other', name: 'ความคิดเห็น',          th: 'กล่องข้อความ',               color: '#5d5d69', ink: '#fff' },
+  };
+  Object.entries(CATS).forEach(([k, c]) => { c.icon = ICON[k]; });
+  // วิธีใช้ของแต่ละกลุ่ม (แสดงในการ์ด ? ของโหนด)
+  const USE = {
+    event: 'เป็นจุดเริ่มของเส้นขาว ▶ ไม่มีจุดเข้า เมื่อเหตุการณ์เกิดขึ้นจะส่งงานออกทาง ▶ ด้านขวา — ลากไปต่อกับโหนดควบคุมการไหล (ส้ม) หรือโหนดดำเนินการ (เขียว)',
+    flow: 'รับงานทาง ▶ ด้านซ้ายบน แล้วเลือกว่าจะส่งงานต่อทางไหน ต่อค่าเงื่อนไขหรือตัวแปรควบคุมด้วยเส้นบาง ◆ จากโหนดคำนวณ (ฟ้า) หรือค้นหา (น้ำเงินอมม่วง)',
+    action: 'ทำงานเฉพาะเมื่อเส้นขาว ▶ มาถึง โดยดึงค่าล่าสุดจากช่อง ◆ ก่อนทำงาน แล้วส่งงานต่อทาง ▶ ด้านขวาเพื่อทำขั้นถัดไป',
+    query: 'ไม่มีเส้นขาว — คอยให้ค่าตลอดเวลา ลากจุด ◆ ด้านขวาไปยังช่องของโหนดที่ต้องใช้ค่านี้',
+    calc: 'ไม่มีเส้นขาว — คำนวณใหม่ทุกเฟรม และคำนวณซ้ำทันทีเมื่อโหนดดำเนินการขอค่า ต่อค่าเข้าที่ ◆ ซ้าย แล้วนำผลลัพธ์ ◆ ขวาไปใช้',
+    source: 'สร้างสัญญาณเสียง ลากจุด ● ด้านขวาไปยังโหนดประมวลผล วิเคราะห์ หรือลำโพง',
+    process: 'รับเสียงทาง ● ซ้าย ปรับแต่ง แล้วส่งออกทาง ● ขวา พารามิเตอร์ที่มี ◆ ควบคุมด้วยค่าตัวเลขจากโหนดอื่นได้',
+    mix: 'รวมเสียงหลายเส้นเข้าด้วยกันตามหลักการซ้อนทับ y = Σ xᵢ',
+    analyze: 'ต่อคั่นกลางเส้นเสียงเพื่อดูรูปคลื่น สเปกตรัม หรือความดัง เสียงยังผ่านไปต่อได้ทาง ● ขวา',
+    output: 'ต่อเสียงเข้าทาง ● ซ้ายเพื่อฟัง เสียงผ่านตัวจำกัดเสียงเพื่อถนอมหูเสมอ',
+    note: 'พิมพ์คำอธิบายไว้ในกราฟ ไม่มีผลต่อการทำงาน',
+  };
+  Object.entries(CATS).forEach(([k, c]) => { c.use = USE[k]; });
+  const FAMS = { logic: 'ลอจิกกราฟ · เส้นดำเนินการ', audio: 'สัญญาณเสียง', other: 'อื่น ๆ' };
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nowS = () => performance.now() / 1000;
+
+  const ramp = (param, v, ctx, tc = 0.01) => param.setTargetAtTime(v, ctx.currentTime, tc);
+  const FONT = '"IBM Plex Sans Thai", "JetBrains Mono", monospace';
+
+  const fmtV = (v) => {
+    if (v == null || !isFinite(v)) return '—';
+    const a = Math.abs(v);
+    return a >= 1000 ? v.toFixed(1) : a >= 10 ? v.toFixed(2) : v.toFixed(3);
+  };
+  const fmtHz = (f) => (f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 0 : 1) + 'k' : Math.round(f) + '');
+
+  /* ---------- รูปคลื่นที่คุมเฟสได้ (อนุกรมฟูริเยร์ → PeriodicWave) ----------
+   * x(t) = Σ bₙ sin(n(ωt + φ)) = Σ bₙ cos(nφ) sin(nωt) + bₙ sin(nφ) cos(nωt)
+   */
+  function buildWave(ctx, type, phaseDeg) {
+    const N = type === 'sine' ? 2 : 96;
+    const real = new Float32Array(N), imag = new Float32Array(N);
+    const phi = (phaseDeg * Math.PI) / 180;
+    for (let n = 1; n < N; n++) {
+      let b = 0;
+      if (type === 'sine') b = n === 1 ? 1 : 0;
+      else if (type === 'square') b = n % 2 ? 4 / (Math.PI * n) : 0;
+      else if (type === 'sawtooth') b = ((2 / Math.PI) * (n % 2 ? 1 : -1)) / n;
+      else if (type === 'triangle') b = n % 2 ? ((8 / (Math.PI * Math.PI)) * (((n - 1) / 2) % 2 ? -1 : 1)) / (n * n) : 0;
+      real[n] = b * Math.sin(n * phi);
+      imag[n] = b * Math.cos(n * phi);
+    }
+    return ctx.createPeriodicWave(real, imag, { disableNormalization: true });
+  }
+
+  const noiseCache = {};
+  function noiseBuffer(ctx, color) {
+    const key = color + ctx.sampleRate;
+    if (noiseCache[key]) return noiseCache[key];
+    const len = ctx.sampleRate * 4;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0, peak = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      let v = w;
+      if (color === 'pink') {
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.969 * b2 + w * 0.153852;    b3 = 0.8665 * b3 + w * 0.3104856;
+        b4 = 0.55 * b4 + w * 0.5329522;    b5 = -0.7616 * b5 - w * 0.016898;
+        v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+      } else if (color === 'brown') {
+        last = (last + 0.02 * w) / 1.02; v = last;
+      }
+      d[i] = v; peak = Math.max(peak, Math.abs(v));
+    }
+    const g = 0.9 / (peak || 1);
+    for (let i = 0; i < len; i++) d[i] *= g;
+    return (noiseCache[key] = buf);
+  }
+
+  const COL = { bg: '#0c0c0f', grid: '#1b1b21', axis: '#2a2a32', txt: '#6d6d78', trace: '#7cd0ff' };
+  const clearView = (g, W, H) => { g.fillStyle = COL.bg; g.fillRect(0, 0, W, H); };
+
+  const DEFS = {};
+
+  /* =====================================================================
+   *  แหล่งเสียง
+   * ===================================================================== */
+  DEFS.osc = {
+    title: 'ตัวกำเนิดคลื่น', cat: 'source', osc: true,
+    desc: 'สร้างคลื่นไซน์ สี่เหลี่ยม ฟันเลื่อย สามเหลี่ยม',
+    inputs: [], outputs: ['ออก'],
+    params: [
+      { key: 'wave', label: 'รูปคลื่น', kind: 'select', def: 'sine',
+        options: [['sine', 'ไซน์'], ['square', 'สี่เหลี่ยม'], ['sawtooth', 'ฟันเลื่อย'], ['triangle', 'สามเหลี่ยม']] },
+      { key: 'freq', label: 'ความถี่ Hz', kind: 'range', min: 20, max: 5000, log: true, step: 0.1, def: 440, port: true },
+      { key: 'amp', label: 'แอมพลิจูด', kind: 'range', min: 0, max: 1, step: 0.01, def: 0.5, port: true },
+      { key: 'phase', label: 'เฟส °', kind: 'range', min: 0, max: 360, step: 1, def: 0, port: true },
+    ],
+    create(ctx, p) {
+      const out = ctx.createGain(); out.gain.value = p.amp;
+      let osc = null;
+      return {
+        inputs: [], outputs: [out],
+        start(t) {
+          if (osc) { const o = osc; try { o.stop(t); } catch (e) {} setTimeout(() => o.disconnect(), 400); }
+          osc = ctx.createOscillator();
+          osc.setPeriodicWave(buildWave(ctx, p.wave, p.phase));
+          osc.frequency.value = p.freq;
+          osc.connect(out); osc.start(t);
+        },
+        set(k, v) {
+          if (k === 'amp') ramp(out.gain, v, ctx);
+          else if (!osc) return;
+          else if (k === 'freq') ramp(osc.frequency, v, ctx, 0.005);
+          else if (k === 'wave' || k === 'phase') osc.setPeriodicWave(buildWave(ctx, p.wave, p.phase));
+        },
+        dispose() { if (osc) { try { osc.stop(); } catch (e) {} osc.disconnect(); } out.disconnect(); },
+      };
+    },
+  };
+
+  DEFS.noise = {
+    title: 'สัญญาณรบกวน', cat: 'source',
+    desc: 'เสียงซ่าแบบขาว ชมพู น้ำตาล',
+    inputs: [], outputs: ['ออก'],
+    params: [
+      { key: 'color', label: 'ชนิด', kind: 'select', def: 'white',
+        options: [['white', 'ขาว (ทุกความถี่เท่ากัน)'], ['pink', 'ชมพู (นุ่มขึ้น)'], ['brown', 'น้ำตาล (ทุ้มหนัก)']] },
+      { key: 'amp', label: 'แอมพลิจูด', kind: 'range', min: 0, max: 1, step: 0.01, def: 0.3, port: true },
+    ],
+    create(ctx, p) {
+      const out = ctx.createGain(); out.gain.value = p.amp;
+      let src = null;
+      const make = () => {
+        if (src) { try { src.stop(); } catch (e) {} src.disconnect(); }
+        src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, p.color); src.loop = true;
+        src.connect(out); src.start();
+      };
+      make();
+      return {
+        inputs: [], outputs: [out],
+        set(k, v) { if (k === 'amp') ramp(out.gain, v, ctx); if (k === 'color') make(); },
+        dispose() { try { src.stop(); } catch (e) {} src.disconnect(); out.disconnect(); },
+      };
+    },
+  };
+
+  /* ---------- คลังไฟล์เสียง: เก็บไฟล์ใน IndexedDB เพื่อให้เปิดแอปใหม่แล้วยังอยู่ ---------- */
+  const AudioStore = (() => {
+    const mem = new Map();           // name → AudioBuffer
+    const pending = new Map();       // กันโหลดไฟล์เดียวกันซ้ำพร้อมกันหลายโหนด
+    const LIB_RE = /^audio\//;
+    let dbp = null, libBlocked = false;
+    const db = () => dbp || (dbp = new Promise((res) => {
+      try {
+        const r = indexedDB.open('soundnode.audio', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('files');
+        r.onsuccess = () => res(r.result); r.onerror = () => res(null);
+      } catch (e) { res(null); }
+    }));
+    const tx = (mode, fn) => db().then((d) => d && new Promise((res) => {
+      try { const t = d.transaction('files', mode), q = fn(t.objectStore('files')); t.oncomplete = () => res(q && q.result); t.onerror = () => res(null); } catch (e) { res(null); }
+    }));
+    return {
+      async put(ctx, name, bytes) {
+        const buf = await ctx.decodeAudioData(bytes.slice(0));
+        mem.set(name, buf);
+        if (bytes.byteLength < 60e6) tx('readwrite', (s) => s.put(bytes, name));
+        return buf;
+      },
+      async get(ctx, name) {
+        if (mem.has(name)) return mem.get(name);
+        if (pending.has(name)) return pending.get(name);
+        const job = (async () => {
+          let bytes = null;
+          if (LIB_RE.test(name)) {
+            // ไฟล์ในโฟลเดอร์ audio/ ของโปรเจกต์ (ต้องเปิดผ่านเซิร์ฟเวอร์ เช่น localhost)
+            try { const r = await fetch(encodeURI(name)); if (r.ok) bytes = await r.arrayBuffer(); } catch (e) { libBlocked = location.protocol === 'file:'; }
+          } else bytes = await tx('readonly', (s) => s.get(name));
+          if (!bytes) return null;
+          try { const buf = await ctx.decodeAudioData(bytes.slice(0)); mem.set(name, buf); return buf; } catch (e) { return null; }
+        })();
+        pending.set(name, job);
+        const b = await job; pending.delete(name); return b;
+      },
+      get libBlocked() { return libBlocked; },
+    };
+  })();
+  window.SN_AUDIO = AudioStore;
+  // ไฟล์เสียงที่มากับโปรเจกต์ (โฟลเดอร์ audio/) — เพิ่มไฟล์ใหม่ได้ที่นี่
+  window.SN_LIBRARY = [
+    ['audio/Skyward Citadel.mp3', 'Skyward Citadel'],
+    ['audio/Moored in Dreams.mp3', 'Moored in Dreams'],
+    ['audio/Duckle Em Down.mp3', 'Duckle Em Down'],
+  ];
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const fmtT = (s) => { s = Math.max(0, s || 0); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+
+  DEFS.file = {
+    title: 'ไฟล์เสียง', cat: 'source',
+    desc: 'เปิดไฟล์เสียง (mp3, wav, ogg, m4a, flac) แล้วส่งเข้ากราฟ — หรือลากไฟล์มาวางบนพื้นที่กราฟ',
+    inputs: [], outputs: ['ออก'], vouts: ['ตำแหน่ง s', 'ความยาว s'],
+    params: [
+      { key: 'file', label: 'ไฟล์', kind: 'file', def: '' },
+      { key: 'play', label: 'เล่น', kind: 'toggle', def: true, port: true, labels: ['กำลังเล่น', 'หยุดชั่วคราว'] },
+      { key: 'loop', label: 'วนซ้ำ', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่'] },
+      { key: 'rate', label: 'ความเร็ว ×', kind: 'range', min: 0.25, max: 4, log: true, step: 0.01, def: 1, port: true },
+      { key: 'amp', label: 'แอมพลิจูด', kind: 'range', min: 0, max: 1.5, step: 0.01, def: 0.8, port: true },
+      { key: 'restart', label: 'ตำแหน่ง', kind: 'button', text: '⏮ เริ่มต้นใหม่', act: 'restart' },
+    ],
+    create(ctx, p, env) {
+      const out = ctx.createGain(); out.gain.value = p.amp;
+      let buf = null, src = null, offset = 0, t0 = 0, rate = p.rate, status = 'empty', dead = false, ended = false;
+      const dur = () => (buf ? buf.duration : 0);
+      const pos = () => {
+        if (!src) return offset;
+        const x = offset + (ctx.currentTime - t0) * rate, d = dur();
+        return p.loop ? x % d : Math.min(x, d);
+      };
+      const halt = () => {
+        if (!src) return;
+        offset = pos(); const s = src; src = null; s.onended = null;
+        try { s.stop(); } catch (e) {} s.disconnect();
+      };
+      const go = () => {
+        if (!buf || src || !p.play) return;
+        if (offset >= dur() - 0.01) offset = 0;
+        const s = ctx.createBufferSource(); s.buffer = buf; s.loop = !!p.loop; s.playbackRate.value = rate;
+        s.connect(out); s.start(0, offset); t0 = ctx.currentTime; src = s;
+        s.onended = () => { if (src !== s) return; src = null; offset = 0; s.disconnect(); ended = true; };
+      };
+      const load = (name) => {
+        halt(); buf = null; offset = 0;
+        if (!name) { status = 'empty'; return; }
+        status = 'loading';
+        AudioStore.get(ctx, name).then((b) => {
+          if (dead || p.file !== name) return;
+          buf = b; status = b ? 'ok' : 'missing'; go();
+        });
+      };
+      const this_ = {};
+      Object.assign(this_, {
+        inputs: [], outputs: [out],
+        info: () => ({ buf, pos: pos(), dur: dur(), playing: !!src, status }),
+        takeEnded() { const e = ended; ended = false; return e; },
+        set(k, v) {
+          if (k === 'amp') ramp(out.gain, v, ctx);
+          else if (k === 'file') load(v);
+          else if (k === 'play') { if (v) go(); else halt(); }
+          else if (k === 'loop') { if (src) src.loop = !!v; }
+          else if (k === 'rate') { if (src) { offset = pos(); t0 = ctx.currentTime; src.playbackRate.setTargetAtTime(v, ctx.currentTime, 0.01); } rate = v; }
+        },
+        seek(sec) { const was = !!src; halt(); offset = clamp(sec, 0, Math.max(0, dur() - 0.01)); if (was) go(); },
+        restart() { this_.seek(0); if (!src) go(); },
+        dispose() { dead = true; halt(); out.disconnect(); },
+      });
+      load(p.file);
+      return this_;
+    },
+    compute(n) {
+      // เล่นจบ (ไม่วนซ้ำ) → ปุ่มเล่นกลับเป็น “หยุดชั่วคราว”
+      if (n.audio.takeEnded() && !n.driven.has('play')) { n.params.play = false; n.pe.play = false; n.ctl.play && n.ctl.play(false); }
+      const i = n.audio.info(); return [i.pos, i.dur];
+    },
+    readout(n) {
+      const i = n.audio.info();
+      if (i.status === 'empty') return '<span class="na">ยังไม่ได้เลือกไฟล์</span>';
+      if (i.status === 'loading') return '<span class="na">กำลังโหลด…</span>';
+      if (i.status === 'missing') return AudioStore.libBlocked
+        ? '<span class="na">เปิดผ่าน localhost เพื่อใช้ไฟล์ในโปรเจกต์</span>'
+        : '<span class="na">ไม่พบไฟล์ในเครื่องนี้ — เลือกไฟล์ใหม่</span>';
+      const f = i.dur ? (i.pos / i.dur) * 100 : 0;
+      return `<span class="seek" title="คลิกเพื่อเลื่อนตำแหน่ง"><i style="width:${f.toFixed(1)}%"></i></span> ${i.playing ? '▶' : '❚❚'} ${fmtT(i.pos)} <b>/</b> ${fmtT(i.dur)}`;
+    },
+    seekable: true,
+  };
+
+  DEFS.mic = {
+    title: 'ไมโครโฟน', cat: 'source',
+    desc: 'รับเสียงจริงจากไมโครโฟน',
+    inputs: [], outputs: ['ออก'],
+    params: [{ key: 'gain', label: 'อัตราขยาย', kind: 'range', min: 0, max: 4, step: 0.01, def: 1, port: true }],
+    create(ctx, p, env) {
+      const out = ctx.createGain(); out.gain.value = p.gain;
+      let stream = null, src = null, dead = false;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        env.toast('เบราว์เซอร์นี้ใช้ไมโครโฟนไม่ได้ (ต้องเปิดผ่าน localhost หรือ https)');
+      } else {
+        navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+          .then((s) => {
+            if (dead) { s.getTracks().forEach((t) => t.stop()); return; }
+            stream = s; src = ctx.createMediaStreamSource(s); src.connect(out);
+            env.toast('🎙 ไมโครโฟนพร้อมใช้งาน');
+          })
+          .catch((e) => env.toast('เปิดไมโครโฟนไม่ได้: ' + e.message));
+      }
+      return {
+        inputs: [], outputs: [out],
+        set(k, v) { if (k === 'gain') ramp(out.gain, v, ctx); },
+        dispose() { dead = true; if (stream) stream.getTracks().forEach((t) => t.stop()); if (src) src.disconnect(); out.disconnect(); },
+      };
+    },
+  };
+
+  /* =====================================================================
+   *  ลอจิกกราฟ
+   *  เส้นดำเนินการ (exec, เส้นขาวหนา ▶) บอก “ลำดับการทำงาน”:
+   *    อีเวนต์ → ควบคุมการไหล → ดำเนินการ
+   *  exec: { in: มีจุดเข้า ▶ ไหม, outs: ป้ายของจุดออก ▶ }
+   *  run(n, env) → หมายเลขจุดออกที่ไปต่อ | [หลายจุดตามลำดับ] | null (หยุดตรงนี้)
+   *  โหนดค้นหา / คำนวณไม่มีเส้นขาว: ถูกคำนวณทุกเฟรม และถูก “ดึงค่าใหม่” ทันทีที่โหนดดำเนินการต้องใช้
+   * ===================================================================== */
+  const nice = (v) => (v == null || !isFinite(v) ? '—' : Number.isInteger(+v) ? String(+v) : fmtV(+v));
+  const notYet = '<span class="na">ยังไม่ทำงาน</span>';
+
+  /* ---------------- จุดเชื่อมอีเวนต์ (สีชมพู) ---------------- */
+  DEFS.ev_start = {
+    title: 'เมื่อเริ่มทำงาน', cat: 'event',
+    desc: 'ทำงานหนึ่งครั้งเมื่อเปิดกราฟหรือโหลดการทดลอง',
+    inputs: [], outputs: [], exec: { in: false, outs: [''] },
+    params: [],
+  };
+
+  DEFS.ev_tick = {
+    title: 'ทุก ๆ ช่วงเวลา', cat: 'event',
+    desc: 'ตัวจับเวลา ทำงานซ้ำทุก ๆ กี่วินาที',
+    inputs: [], outputs: [], vouts: ['ครั้งที่'], exec: { in: false, outs: [''] },
+    params: [{ key: 'sec', label: 'ทุก ๆ (วินาที)', kind: 'num', def: 1, port: true }],
+    poll(n, T) {
+      const s = Math.max(0.02, +n.pe.sec || 1);
+      if (n._next == null) n._next = T + s;
+      if (T < n._next) return null;
+      n._next = Math.max(n._next + s, T);
+      n.vout[0] = (n.vout[0] || 0) + 1;
+      return 0;
+    },
+    readout(n) { return `<b>ทำงานแล้ว</b> ${n.vout[0] || 0} ครั้ง`; },
+  };
+
+  DEFS.ev_var = {
+    title: 'เมื่อตัวแปรกำหนดเองมีการเปลี่ยนแปลง', cat: 'event',
+    desc: 'ทำงานเมื่อค่าตัวแปรกราฟเปลี่ยน ได้ค่าก่อนและหลังเปลี่ยน',
+    inputs: [], outputs: [], vouts: ['ค่าก่อนเปลี่ยน', 'ค่าหลังเปลี่ยน'], exec: { in: false, outs: [''] },
+    params: [{ key: 'name', label: 'ตัวแปร', kind: 'varselect', def: '', any: true }],
+    readout(n) { return n._evName == null ? '<span class="na">รอการเปลี่ยนแปลง</span>' : `<b>${esc(n._evName)}</b> ${nice(n.vout[0])} → ${nice(n.vout[1])}`; },
+  };
+
+  DEFS.ev_cross = {
+    title: 'เมื่อค่าข้ามเกณฑ์', cat: 'event',
+    desc: 'ทำงานเมื่อค่าขึ้นเกินหรือลงต่ำกว่าเกณฑ์ เช่น ความดังเสียง',
+    inputs: [], outputs: [], exec: { in: false, outs: ['ขึ้นเกินเกณฑ์', 'ลงต่ำกว่าเกณฑ์'] },
+    params: [
+      { key: 'x', label: 'ค่า', kind: 'num', def: 0, port: true },
+      { key: 'th', label: 'เกณฑ์', kind: 'num', def: 0, port: true },
+      { key: 'hys', label: 'ช่วงกันสั่น', kind: 'num', def: 1 },
+    ],
+    poll(n) {
+      const x = +n.pe.x, th = +n.pe.th, h = Math.abs(+n.pe.hys) / 2;
+      const s = x > th + h ? 1 : x < th - h ? -1 : n._s || 0;
+      if (s === 0 || s === n._s) return null;
+      n._s = s;
+      return s > 0 ? 0 : 1;
+    },
+    readout(n) { return n._s == null ? notYet : n._s > 0 ? '<b>ตอนนี้</b> เกินเกณฑ์' : '<b>ตอนนี้</b> ต่ำกว่าเกณฑ์'; },
+  };
+
+  DEFS.ev_key = {
+    title: 'เมื่อกดแป้นพิมพ์', cat: 'event',
+    desc: 'ทำงานเมื่อกดแป้นที่กำหนด (ใช้แทนคีย์ลัดเดิม)',
+    inputs: [], outputs: [], exec: { in: false, outs: [''] },
+    params: [{ key: 'key', label: 'แป้น', kind: 'text', def: 'n' }],
+  };
+
+  DEFS.ev_button = {
+    title: 'ปุ่มกด', cat: 'event',
+    desc: 'มีปุ่มบนโหนด กดแล้วเริ่มทำงาน',
+    inputs: [], outputs: [], exec: { in: false, outs: [''] },
+    params: [{ key: 'press', label: '', kind: 'button', text: '▶ กดเพื่อทำงาน', def: 0 }],
+  };
+
+  /* ---------------- จุดควบคุมการไหล (สีส้ม) ---------------- */
+  DEFS.branch = {
+    title: 'สองสาขา', cat: 'flow',
+    desc: 'ถ้าเงื่อนไขเป็นจริง ไปทาง “ใช่” ไม่เช่นนั้นไปทาง “ไม่”',
+    inputs: [], outputs: [], exec: { in: true, outs: ['ใช่', 'ไม่'] },
+    params: [{ key: 'cond', label: 'เงื่อนไข', kind: 'toggle', def: true, port: true, labels: ['จริง', 'เท็จ'] }],
+    run(n) { n._last = !!n.pe.cond; return n._last ? 0 : 1; },
+    readout(n) { return n._last == null ? notYet : `ไปทาง <b class="${n._last ? 'yes' : 'no'}">${n._last ? 'ใช่' : 'ไม่'}</b>`; },
+  };
+
+  DEFS.multi = {
+    title: 'หลายสาขา', cat: 'flow',
+    desc: 'เลือกทางตามค่าของตัวแปรควบคุม (switch) เพิ่มสาขาได้',
+    inputs: [], outputs: [], exec: { in: true, outs: ['ค่าเริ่มต้น'] }, cases: true, rebuildOn: ['mode'],
+    params: [
+      { key: 'x', label: 'ตัวแปรควบคุม', kind: 'num', def: 1, port: true },
+      { key: 'mode', label: 'เทียบแบบ', kind: 'select', def: 'eq', options: [['eq', 'เท่ากับค่า'], ['lt', 'น้อยกว่าค่า (ช่วง)']] },
+      { key: 'cases', label: '', kind: 'cases', def: [1, 2] },
+    ],
+    run(n) {
+      const x = +n.pe.x, cs = n.params.cases || [];
+      const i = n.params.mode === 'lt' ? cs.findIndex((c) => x < c) : cs.findIndex((c) => Math.abs(c - x) < 1e-9);
+      n._last = i + 1;
+      return i + 1;
+    },
+    readout(n) { return n._last == null ? notYet : n._last ? `ไปทาง <b class="yes">สาขา ${n._last}</b>` : 'ไปทาง <b>ค่าเริ่มต้น</b>'; },
+  };
+
+  DEFS.seq = {
+    title: 'ทำตามลำดับ', cat: 'flow',
+    desc: 'ทำงานทุกทาง เรียงตามลำดับ 1 → 2 → 3',
+    inputs: [], outputs: [], exec: { in: true, outs: ['ขั้นที่ 1', 'ขั้นที่ 2', 'ขั้นที่ 3'] },
+    params: [],
+    run() { return [0, 1, 2]; },
+  };
+
+  DEFS.loop = {
+    title: 'วนซ้ำ', cat: 'flow',
+    desc: 'ทำทาง “แต่ละรอบ” ซ้ำตามจำนวนรอบ แล้วไป “เสร็จสิ้น”',
+    inputs: [], outputs: [], vouts: ['รอบที่'], exec: { in: true, outs: ['แต่ละรอบ', 'เสร็จสิ้น'] },
+    params: [
+      { key: 'from', label: 'เริ่มที่', kind: 'num', def: 1, port: true },
+      { key: 'to', label: 'ถึง', kind: 'num', def: 3, port: true },
+    ],
+    run(n, env) {
+      const a = Math.round(+n.pe.from), b = Math.min(Math.round(+n.pe.to), a + 499);
+      for (let i = a; i <= b; i++) { n.vout[0] = i; env.fire(n, 0); }
+      n._last = Math.max(0, b - a + 1);
+      return 1;
+    },
+    readout(n) { return n._last == null ? notYet : `<b>วนไปแล้ว</b> ${n._last} รอบ`; },
+  };
+
+  DEFS.wait = {
+    title: 'รอเวลา', cat: 'flow',
+    desc: 'รอกี่วินาทีแล้วจึงทำงานต่อ',
+    inputs: [], outputs: [], exec: { in: true, outs: ['ทำต่อ'] },
+    params: [{ key: 'sec', label: 'รอ (วินาที)', kind: 'num', def: 1, port: true }],
+    run(n, env) { env.later(+n.pe.sec, n, 0); n._last = +n.pe.sec; return null; },
+    readout(n) { return n._last == null ? notYet : `<b>รอ</b> ${nice(n._last)} วินาที`; },
+  };
+
+  /* ---------------- จุดเชื่อมดำเนินการ (สีเขียว) ---------------- */
+  DEFS.setvar = {
+    title: 'ตั้งค่าตัวแปรโหนดกราฟ', cat: 'action',
+    desc: 'เขียนค่าลงตัวแปรกราฟ เมื่อเส้นดำเนินการมาถึง',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [
+      { key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' },
+      { key: 'value', label: 'ค่าตัวแปร', kind: 'num', def: 0, port: true },
+      { key: 'fire', label: 'ทำให้เกิดอีเวนต์', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่'] },
+    ],
+    run(n, env) { n._last = env.setVar(n.pe.name, +n.pe.value, !!n.pe.fire); return 0; },
+    readout(n) { return n._last == null ? notYet : `<b>${esc(n.pe.name)}</b> ← ${nice(n._last)}`; },
+  };
+
+  DEFS.addvar = {
+    title: 'เพิ่มค่าตัวแปร', cat: 'action',
+    desc: 'บวกค่าเข้าตัวแปรกราฟ เช่น ตัวนับจำนวนครั้ง',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [
+      { key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' },
+      { key: 'by', label: 'เพิ่มทีละ', kind: 'num', def: 1, port: true },
+    ],
+    run(n, env) { n._last = env.addVar(n.pe.name, +n.pe.by); return 0; },
+    readout(n) { return n._last == null ? notYet : `<b>${esc(n.pe.name)}</b> = ${nice(n._last)}`; },
+  };
+
+  DEFS.setlocal = {
+    title: 'ตั้งค่าตัวแปรเฉพาะที่', cat: 'action',
+    desc: 'สร้าง/เขียนตัวแปรภายในกราฟ (ไม่บันทึกลงไฟล์)',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [
+      { key: 'name', label: 'ชื่อ', kind: 'text', def: 'x' },
+      { key: 'value', label: 'ค่าใหม่', kind: 'num', def: 0, port: true },
+    ],
+    run(n, env) { n._last = +n.pe.value; env.locals.set(n.pe.name, n._last); return 0; },
+    readout(n) { return n._last == null ? notYet : `<b>${esc(n.pe.name)}</b> ← ${nice(n._last)}`; },
+  };
+
+  DEFS.print = {
+    title: 'แสดงข้อความ', cat: 'action',
+    desc: 'แสดงข้อความแจ้งเตือนบนจอ (พร้อมค่าตัวเลขได้)',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [
+      { key: 'text', label: 'ข้อความ', kind: 'text', def: 'ค่าตอนนี้ =' },
+      { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true },
+      { key: 'show', label: 'แสดงค่าด้วย', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่'] },
+    ],
+    run(n, env) {
+      n._last = n.pe.text + (n.pe.show ? ' ' + nice(n.pe.value) : '');
+      env.toast(n._last);
+      env.log(n._last, 'info', n);
+      return 0;
+    },
+    readout(n) { return n._last == null ? notYet : esc(n._last); },
+  };
+
+  DEFS.printstr = {
+    title: 'พิมพ์สตริง', cat: 'action',
+    desc: 'พิมพ์ข้อความลงบันทึก (Log) ที่แผงขวา ใส่ {x} {y} เพื่อแทรกค่า',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [
+      { key: 'text', label: 'สตริง', kind: 'text', def: 'ค่า x = {x}' },
+      { key: 'x', label: 'ค่า {x}', kind: 'num', def: 0, port: true },
+      { key: 'y', label: 'ค่า {y}', kind: 'num', def: 0, port: true },
+      { key: 'level', label: 'ระดับ', kind: 'select', def: 'info', options: [['info', 'ข้อมูล'], ['warn', 'คำเตือน'], ['error', 'ข้อผิดพลาด']] },
+      { key: 'screen', label: 'แสดงบนจอด้วย', kind: 'toggle', def: false, labels: ['ใช่', 'ไม่'] },
+    ],
+    run(n, env) {
+      const s = String(n.pe.text).replace(/\{x\}/g, nice(n.pe.x)).replace(/\{y\}/g, nice(n.pe.y));
+      n._last = s;
+      env.log(s, n.pe.level, n);
+      if (n.pe.screen) env.toast(s);
+      return 0;
+    },
+    readout(n) { return n._last == null ? notYet : esc(n._last); },
+  };
+
+  DEFS.play = {
+    title: 'เล่นโน้ต', cat: 'action',
+    desc: 'เล่นเสียงสั้น ๆ หนึ่งครั้งเมื่อเส้นดำเนินการมาถึง',
+    inputs: [], outputs: ['เสียงออก'], exec: { in: true, outs: [''] },
+    params: [
+      { key: 'wave', label: 'รูปคลื่น', kind: 'select', def: 'triangle',
+        options: [['sine', 'ไซน์'], ['triangle', 'สามเหลี่ยม'], ['square', 'สี่เหลี่ยม'], ['sawtooth', 'ฟันเลื่อย']] },
+      { key: 'freq', label: 'ความถี่ Hz', kind: 'range', min: 50, max: 2000, log: true, step: 0.01, def: 440, port: true },
+      { key: 'dur', label: 'ยาว (วินาที)', kind: 'num', def: 0.5, port: true },
+      { key: 'amp', label: 'ความดัง', kind: 'range', min: 0, max: 1, step: 0.01, def: 0.5, port: true },
+    ],
+    create(ctx, p) {
+      const out = ctx.createGain();
+      return {
+        inputs: [], outputs: [out],
+        play() {
+          const t = ctx.currentTime + 0.005, d = Math.max(0.05, +p.dur || 0.5);
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = p.wave; o.frequency.value = p.freq;
+          g.gain.setValueAtTime(0, t);
+          g.gain.linearRampToValueAtTime(p.amp, t + 0.012);
+          g.gain.setTargetAtTime(0, t + 0.012, d / 4);
+          o.connect(g); g.connect(out); o.start(t); o.stop(t + d + 0.3);
+          o.onended = () => { o.disconnect(); g.disconnect(); };
+        },
+        dispose() { out.disconnect(); },
+      };
+    },
+    run(n) { n.audio.play(); n._last = n.pe.freq; return 0; },
+    readout(n) { return n._last == null ? notYet : `<b>เล่น</b> ${fmtV(n._last)} Hz`; },
+  };
+
+  /* ---------------- ค้นหาจุดเชื่อม (สีน้ำเงินอมม่วง) ---------------- */
+  DEFS.getvar = {
+    title: 'รับตัวแปรโหนดกราฟ', cat: 'query',
+    desc: 'อ่านค่าตัวแปรกราฟ (แผงซ้าย)',
+    inputs: [], outputs: [], vouts: ['ค่าตัวแปร'],
+    params: [{ key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' }],
+    compute(n, t, env) { const v = env.vars().find((x) => x.name === n.pe.name); return [v ? +v.value : null]; },
+    readout(n) { return `<b>${esc(n.pe.name) || '—'}</b> = ${nice(n.vout[0])}`; },
+  };
+
+  DEFS.getlocal = {
+    title: 'รับตัวแปรเฉพาะที่', cat: 'query',
+    desc: 'อ่านตัวแปรเฉพาะที่โดยไม่ต้องลากเส้น',
+    inputs: [], outputs: [], vouts: ['ค่า'],
+    params: [{ key: 'name', label: 'ชื่อ', kind: 'localselect', def: 'x' }],
+    compute(n, t, env) { return [env.locals.has(n.pe.name) ? env.locals.get(n.pe.name) : null]; },
+    readout(n) { return n.vout[0] == null ? `<b>${esc(n.pe.name)}</b> ยังไม่ถูกตั้งค่า` : `<b>${esc(n.pe.name)}</b> = ${nice(n.vout[0])}`; },
+  };
+
+  DEFS.random = {
+    title: 'รับจำนวนเต็มแบบสุ่ม', cat: 'query',
+    desc: 'สุ่มจำนวนเต็มใหม่ทุกครั้งที่โหนดดำเนินการขอค่า',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'lo', label: 'ขั้นต่ำ', kind: 'num', def: 1, port: true },
+      { key: 'hi', label: 'ขีดจำกัด', kind: 'num', def: 10, port: true },
+    ],
+    compute(n, t, env) {
+      if (env.pulling || n._v == null) {
+        const a = Math.ceil(Math.min(+n.pe.lo, +n.pe.hi)), b = Math.floor(Math.max(+n.pe.lo, +n.pe.hi));
+        n._v = a + Math.floor(Math.random() * (b - a + 1));
+      }
+      return [n._v];
+    },
+    readout(n) { return `<b>ล่าสุด</b> ${nice(n.vout[0])}`; },
+  };
+
+  DEFS.time = {
+    title: 'รับเวลา', cat: 'query',
+    desc: 'เวลาที่ผ่านไปตั้งแต่เปิดหน้า (วินาที)',
+    inputs: [], outputs: [], vouts: ['วินาที'],
+    params: [],
+    compute() { return [nowS()]; },
+    readout(n) { return `<b>t</b> = ${n.vout[0].toFixed(1)} s`; },
+  };
+
+  /* ---------------- จุดเชื่อมการคำนวณ (สีฟ้า) ---------------- */
+  DEFS.number = {
+    title: 'ตัวเลข', cat: 'calc',
+    desc: 'ค่าคงที่ ปรับได้ด้วยแถบเลื่อน',
+    inputs: [], outputs: [], vouts: ['ค่า'],
+    params: [
+      { key: 'value', label: 'ค่า', kind: 'range', minKey: 'lo', maxKey: 'hi', step: 0.01, def: 1 },
+      { key: 'lo', label: 'ต่ำสุด', kind: 'num', def: 0 },
+      { key: 'hi', label: 'สูงสุด', kind: 'num', def: 10 },
+    ],
+    compute(n) { return [+n.pe.value]; },
+  };
+
+  const OPS = {
+    add: ['A + B', (a, b) => a + b], sub: ['A − B', (a, b) => a - b], mul: ['A × B', (a, b) => a * b],
+    div: ['A ÷ B', (a, b) => (b ? a / b : 0)], pow: ['A ^ B', (a, b) => Math.pow(a, b)],
+    absdiff: ['|A − B|', (a, b) => Math.abs(a - b)], min: ['ค่าน้อย(A,B)', Math.min], max: ['ค่ามาก(A,B)', Math.max],
+    mod: ['A mod B', (a, b) => (b ? a % b : 0)],
+  };
+  DEFS.math = {
+    title: 'คำนวณ', cat: 'calc',
+    desc: 'บวก ลบ คูณ หาร ยกกำลัง ผลต่าง',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'op', label: 'ตัวดำเนินการ', kind: 'select', def: 'add', options: Object.entries(OPS).map(([k, v]) => [k, v[0]]) },
+      { key: 'a', label: 'A', kind: 'num', def: 0, port: true },
+      { key: 'b', label: 'B', kind: 'num', def: 0, port: true },
+    ],
+    compute(n) { return [(OPS[n.pe.op] || OPS.add)[1](+n.pe.a, +n.pe.b)]; },
+    readout(n) { return `${(OPS[n.pe.op] || OPS.add)[0]} <b>=</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  const CMP = {
+    eq: ['A = B (เท่ากันหรือไม่)', (a, b) => Math.abs(a - b) < 1e-9], ne: ['A ≠ B', (a, b) => Math.abs(a - b) >= 1e-9],
+    gt: ['A > B', (a, b) => a > b], lt: ['A < B', (a, b) => a < b], ge: ['A ≥ B', (a, b) => a >= b], le: ['A ≤ B', (a, b) => a <= b],
+  };
+  DEFS.compare = {
+    title: 'เปรียบเทียบ', cat: 'calc',
+    desc: 'เทียบ A กับ B ได้ จริง (1) หรือ เท็จ (0) — ใช้ต่อเข้า “สองสาขา”',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'a', label: 'ป้อนค่า 1', kind: 'num', def: 0, port: true },
+      { key: 'op', label: 'เงื่อนไข', kind: 'select', def: 'eq', options: Object.entries(CMP).map(([k, v]) => [k, v[0]]) },
+      { key: 'b', label: 'ป้อนค่า 2', kind: 'num', def: 0, port: true },
+    ],
+    compute(n) { return [(CMP[n.pe.op] || CMP.eq)[1](+n.pe.a, +n.pe.b) ? 1 : 0]; },
+    readout(n) { return `${(CMP[n.pe.op] || CMP.eq)[0].split(' (')[0]} → ${n.vout[0] ? '<b class="yes">จริง</b>' : '<b class="no">เท็จ</b>'}`; },
+  };
+
+  const LOG = {
+    and: ['A และ B', (a, b) => a && b], or: ['A หรือ B', (a, b) => a || b], xor: ['อย่างใดอย่างหนึ่ง', (a, b) => a !== b],
+    not: ['ไม่ใช่ A', (a) => !a],
+  };
+  DEFS.logic = {
+    title: 'ตรรกะ', cat: 'calc',
+    desc: 'และ / หรือ / ไม่ใช่ (ค่า ≠ 0 คือจริง)',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'op', label: 'ตัวดำเนินการ', kind: 'select', def: 'and', options: Object.entries(LOG).map(([k, v]) => [k, v[0]]) },
+      { key: 'a', label: 'A', kind: 'num', def: 1, port: true },
+      { key: 'b', label: 'B', kind: 'num', def: 0, port: true },
+    ],
+    compute(n) { return [(LOG[n.pe.op] || LOG.and)[1](+n.pe.a !== 0, +n.pe.b !== 0) ? 1 : 0]; },
+    readout(n) { return `<b>=</b> ${n.vout[0] ? 'จริง (1)' : 'เท็จ (0)'}`; },
+  };
+
+  DEFS.select = {
+    title: 'เลือกค่า', cat: 'calc',
+    desc: 'ถ้าเงื่อนไขจริงได้ค่า A ไม่เช่นนั้นได้ค่า B',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'cond', label: 'เงื่อนไข', kind: 'toggle', def: true, port: true, labels: ['จริง', 'เท็จ'] },
+      { key: 'a', label: 'ค่าถ้าจริง', kind: 'num', def: 1, port: true },
+      { key: 'b', label: 'ค่าถ้าเท็จ', kind: 'num', def: 0, port: true },
+    ],
+    compute(n) { return [n.pe.cond ? +n.pe.a : +n.pe.b]; },
+    readout(n) { return `<b>=</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  const CONV = {
+    int: ['จำนวนเต็ม (ปัดเศษ)', Math.round], floor: ['จำนวนเต็ม (ปัดลง)', Math.floor],
+    bool: ['จริง / เท็จ (1 / 0)', (x) => (x !== 0 ? 1 : 0)], pct: ['เปอร์เซ็นต์ (×100)', (x) => x * 100],
+    db: ['dB → เท่า', (x) => Math.pow(10, x / 20)], lin: ['เท่า → dB', (x) => 20 * Math.log10(Math.max(1e-9, Math.abs(x)))],
+  };
+  DEFS.convert = {
+    title: 'การแปลงประเภทข้อมูล', cat: 'calc',
+    desc: 'แปลงค่าเป็นจำนวนเต็ม จริง/เท็จ เปอร์เซ็นต์ หรือ dB',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'x', label: 'ป้อนค่า', kind: 'num', def: 0, port: true },
+      { key: 'to', label: 'แปลงเป็น', kind: 'select', def: 'int', options: Object.entries(CONV).map(([k, v]) => [k, v[0]]) },
+    ],
+    compute(n) { return [(CONV[n.pe.to] || CONV.int)[1](+n.pe.x)]; },
+    readout(n) { return `<b>=</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  const FN = {
+    sin: ['sin(x°)', (x) => Math.sin((x * Math.PI) / 180)], cos: ['cos(x°)', (x) => Math.cos((x * Math.PI) / 180)],
+    sqrt: ['√x', (x) => Math.sqrt(Math.max(0, x))], abs: ['|x|', Math.abs], inv: ['1 / x', (x) => (x ? 1 / x : 0)],
+    neg: ['−x', (x) => -x], log10: ['log₁₀ x', (x) => Math.log10(Math.max(1e-12, x))],
+    db2lin: ['dB → เท่า', (x) => Math.pow(10, x / 20)], lin2db: ['เท่า → dB', (x) => 20 * Math.log10(Math.max(1e-9, Math.abs(x)))],
+    round: ['ปัดเศษ', Math.round],
+  };
+  DEFS.func = {
+    title: 'ฟังก์ชัน', cat: 'calc',
+    desc: 'sin, cos, √, log, แปลง dB',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'fn', label: 'ฟังก์ชัน', kind: 'select', def: 'sin', options: Object.entries(FN).map(([k, v]) => [k, v[0]]) },
+      { key: 'x', label: 'x', kind: 'num', def: 0, port: true },
+    ],
+    compute(n) { return [(FN[n.pe.fn] || FN.abs)[1](+n.pe.x)]; },
+    readout(n) { return `<b>f(x) =</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  // สูตรที่พิมพ์เองได้ ใช้ตัวแปร a b c และเวลา t
+  const ALLOWED = new Set(['a', 'b', 'c', 't', 'pi', 'e', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sqrt', 'abs', 'log', 'log10', 'exp', 'min', 'max', 'floor', 'round', 'ceil', 'pow', 'sign']);
+  const exprCache = new Map();
+  function compileExpr(src) {
+    if (exprCache.has(src)) return exprCache.get(src);
+    let fn = null;
+    if (/^[\w\s+\-*/%^().,]*$/.test(src) && (src.match(/[A-Za-z_]\w*/g) || []).every((w) => ALLOWED.has(w))) {
+      try {
+        fn = new Function('a', 'b', 'c', 't',
+          '"use strict"; const {sin,cos,tan,asin,acos,atan,sqrt,abs,log,log10,exp,min,max,floor,round,ceil,pow,sign}=Math; const pi=Math.PI, e=Math.E; return (' +
+          (src.trim() || '0').replace(/\^/g, '**') + ');');
+      } catch (err) { fn = null; }
+    }
+    exprCache.set(src, fn);
+    return fn;
+  }
+  DEFS.expr = {
+    title: 'สูตร', cat: 'calc',
+    desc: 'พิมพ์สูตรเอง ใช้ a, b, c, t, sin, sqrt …',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'expr', label: 'สูตร', kind: 'text', def: 'a + b' },
+      { key: 'a', label: 'a', kind: 'num', def: 0, port: true },
+      { key: 'b', label: 'b', kind: 'num', def: 0, port: true },
+      { key: 'c', label: 'c', kind: 'num', def: 0, port: true },
+    ],
+    compute(n, t) {
+      const f = compileExpr(n.pe.expr);
+      n._bad = !f;
+      if (!f) return [0];
+      try { const v = +f(+n.pe.a, +n.pe.b, +n.pe.c, t); n._bad = !isFinite(v); return [isFinite(v) ? v : 0]; } catch (e) { n._bad = true; return [0]; }
+    },
+    readout(n) { return n._bad ? '<span style="color:#f0584e">สูตรไม่ถูกต้อง</span>' : `<b>=</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  DEFS.map = {
+    title: 'แปลงช่วง', cat: 'calc',
+    desc: 'แปลงค่าจากช่วงหนึ่งไปอีกช่วงหนึ่ง',
+    inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
+    params: [
+      { key: 'x', label: 'ค่าเข้า', kind: 'num', def: 0, port: true },
+      { key: 'i0', label: 'เข้า ต่ำ', kind: 'num', def: -1 },
+      { key: 'i1', label: 'เข้า สูง', kind: 'num', def: 1 },
+      { key: 'o0', label: 'ออก ต่ำ', kind: 'num', def: 200 },
+      { key: 'o1', label: 'ออก สูง', kind: 'num', def: 2000 },
+      { key: 'log', label: 'ลอการิทึม', kind: 'toggle', def: true },
+    ],
+    compute(n) {
+      const p = n.pe, span = p.i1 - p.i0 || 1;
+      const u = Math.min(1, Math.max(0, (p.x - p.i0) / span));
+      const o0 = +p.o0, o1 = +p.o1;
+      return [p.log && o0 > 0 && o1 > 0 ? o0 * Math.pow(o1 / o0, u) : o0 + u * (o1 - o0)];
+    },
+    readout(n) { return `<b>ผลลัพธ์</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  DEFS.wavelen = {
+    title: 'ความยาวคลื่น λ = v/f', cat: 'calc',
+    desc: 'คำนวณความยาวคลื่นและคาบจากความถี่',
+    inputs: [], outputs: [], vouts: ['λ (m)', 'คาบ T (ms)'],
+    params: [
+      { key: 'f', label: 'ความถี่ f', kind: 'num', def: 440, port: true },
+      { key: 'v', label: 'อัตราเร็ว v', kind: 'num', def: 343, port: true },
+    ],
+    compute(n) { const f = +n.pe.f || 1e-9; return [n.pe.v / f, 1000 / f]; },
+    readout(n) { return `<b>λ</b> ${fmtV(n.vout[0])} m <b>· T</b> ${fmtV(n.vout[1])} ms`; },
+  };
+
+  DEFS.lfo = {
+    title: 'ค่าแกว่ง (LFO)', cat: 'calc',
+    desc: 'ตัวเลขที่เปลี่ยนเป็นคาบตามเวลา',
+    inputs: [], outputs: [], vouts: ['ค่า'],
+    params: [
+      { key: 'wave', label: 'รูปแบบ', kind: 'select', def: 'sine',
+        options: [['sine', 'ไซน์'], ['tri', 'สามเหลี่ยม'], ['square', 'สี่เหลี่ยม'], ['saw', 'ฟันเลื่อย']] },
+      { key: 'rate', label: 'ความถี่ Hz', kind: 'range', min: 0.01, max: 20, log: true, step: 0.01, def: 0.5, port: true },
+      { key: 'depth', label: 'ขนาด', kind: 'num', def: 1, port: true },
+      { key: 'center', label: 'ค่ากลาง', kind: 'num', def: 0, port: true },
+    ],
+    compute(n, t) {
+      const dt = n._t == null ? 0 : Math.max(0, t - n._t); n._t = t;
+      n._ph = ((n._ph || 0) + dt * n.pe.rate) % 1;
+      const x = n._ph;
+      const w = { sine: Math.sin(2 * Math.PI * x), tri: 1 - 4 * Math.abs(x - 0.5), square: x < 0.5 ? 1 : -1, saw: 2 * x - 1 }[n.pe.wave] || 0;
+      return [+n.pe.center + +n.pe.depth * w];
+    },
+    readout(n) { return `<b>ค่า</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  /* ---------------- ความคิดเห็น ---------------- */
+  DEFS.note = {
+    title: 'ความคิดเห็น', cat: 'note',
+    desc: 'กล่องข้อความอธิบายกราฟ',
+    inputs: [], outputs: [],
+    params: [{ key: 'text', label: '', kind: 'area', def: 'พิมพ์คำอธิบายตรงนี้…' }],
+  };
+
+  /* =====================================================================
+   *  วัดระดับ + สวิตช์เสียง
+   * ===================================================================== */
+  DEFS.level = {
+    title: 'ระดับสัญญาณ', cat: 'analyze',
+    desc: 'แปลงความดังของเสียงเป็นค่าตัวเลข (RMS, dB)',
+    inputs: ['เข้า'], outputs: ['ผ่าน'], vouts: ['RMS', 'dB'],
+    params: [{ key: 'smooth', label: 'หน่วงค่า', kind: 'range', min: 0, max: 0.99, step: 0.01, def: 0.85 }],
+    create(ctx) {
+      const an = ctx.createAnalyser(); an.fftSize = 2048;
+      return { inputs: [an], outputs: [an], an, buf: new Float32Array(2048), dispose() { an.disconnect(); } };
+    },
+    compute(n) {
+      const a = n.audio; a.an.getFloatTimeDomainData(a.buf);
+      let s = 0; for (let i = 0; i < a.buf.length; i++) s += a.buf[i] * a.buf[i];
+      const r = Math.sqrt(s / a.buf.length), k = n.pe.smooth;
+      n._r = (n._r || 0) * k + r * (1 - k);
+      return [n._r, Math.max(-120, 20 * Math.log10(n._r + 1e-9))];
+    },
+    readout(n) { return `<b>RMS</b> ${n.vout[0].toFixed(3)} <b>·</b> ${n.vout[1].toFixed(1)} dB`; },
+  };
+
+  DEFS.aswitch = {
+    title: 'สวิตช์เสียง 2 ทาง', cat: 'process',
+    desc: 'ส่งเสียงไปทาง จริง หรือ เท็จ',
+    inputs: ['เข้า'], outputs: ['จริง', 'เท็จ'],
+    params: [{ key: 'cond', label: 'เงื่อนไข', kind: 'toggle', def: true, port: true, labels: ['จริง', 'เท็จ'] }],
+    create(ctx, p) {
+      const inp = ctx.createGain(), gt = ctx.createGain(), gf = ctx.createGain();
+      inp.connect(gt); inp.connect(gf);
+      const apply = () => { ramp(gt.gain, p.cond ? 1 : 0, ctx, 0.01); ramp(gf.gain, p.cond ? 0 : 1, ctx, 0.01); };
+      gt.gain.value = p.cond ? 1 : 0; gf.gain.value = p.cond ? 0 : 1;
+      return { inputs: [inp], outputs: [gt, gf], set: apply, dispose() { inp.disconnect(); gt.disconnect(); gf.disconnect(); } };
+    },
+  };
+
+  DEFS.aswitchN = {
+    title: 'สวิตช์เสียงหลายทาง', cat: 'process',
+    desc: 'เลือกส่งเสียงไป 1 ใน 4 ทาง',
+    inputs: ['เข้า'], outputs: ['ทาง 1', 'ทาง 2', 'ทาง 3', 'ทาง 4'],
+    params: [{ key: 'sel', label: 'เลือกทาง', kind: 'range', min: 1, max: 4, step: 1, def: 1, port: true }],
+    create(ctx, p) {
+      const inp = ctx.createGain();
+      const gs = [0, 1, 2, 3].map((i) => { const g = ctx.createGain(); g.gain.value = Math.round(p.sel) === i + 1 ? 1 : 0; inp.connect(g); return g; });
+      return {
+        inputs: [inp], outputs: gs,
+        set() { gs.forEach((g, i) => ramp(g.gain, Math.round(p.sel) === i + 1 ? 1 : 0, ctx, 0.01)); },
+        dispose() { inp.disconnect(); gs.forEach((g) => g.disconnect()); },
+      };
+    },
+  };
+
+  /* =====================================================================
+   *  ประมวลผลเสียง
+   * ===================================================================== */
+  DEFS.gain = {
+    title: 'ขยายสัญญาณ', cat: 'process',
+    desc: 'คูณแอมพลิจูดด้วยตัวเลข',
+    inputs: ['เข้า'], outputs: ['ออก'],
+    params: [{ key: 'gain', label: 'อัตราขยาย ×', kind: 'range', min: 0, max: 2, step: 0.01, def: 1, port: true }],
+    create(ctx, p) {
+      const g = ctx.createGain(); g.gain.value = p.gain;
+      return { inputs: [g], outputs: [g], set(k, v) { ramp(g.gain, v, ctx); }, dispose() { g.disconnect(); } };
+    },
+  };
+
+  DEFS.invert = {
+    title: 'กลับเฟส 180°', cat: 'process',
+    desc: 'คูณสัญญาณด้วย −1',
+    inputs: ['เข้า'], outputs: ['ออก'],
+    params: [{ key: 'on', label: 'กลับเฟส', kind: 'toggle', def: true, port: true }],
+    create(ctx, p) {
+      const g = ctx.createGain(); g.gain.value = p.on ? -1 : 1;
+      return { inputs: [g], outputs: [g], set(k, v) { ramp(g.gain, v ? -1 : 1, ctx, 0.004); }, dispose() { g.disconnect(); } };
+    },
+  };
+
+  DEFS.delay = {
+    title: 'หน่วงเวลา', cat: 'process',
+    desc: 'หน่วงสัญญาณ τ มิลลิวินาที',
+    inputs: ['เข้า'], outputs: ['ออก'],
+    params: [{ key: 'ms', label: 'เวลา τ ms', kind: 'range', min: 0, max: 20, step: 0.01, def: 1, port: true }],
+    create(ctx, p) {
+      const d = ctx.createDelay(1); d.delayTime.value = p.ms / 1000;
+      return { inputs: [d], outputs: [d], set(k, v) { ramp(d.delayTime, v / 1000, ctx, 0.02); }, dispose() { d.disconnect(); } };
+    },
+  };
+
+  DEFS.filter = {
+    title: 'ตัวกรองความถี่', cat: 'process', view: 'response', viewH: 56,
+    desc: 'ผ่านต่ำ ผ่านสูง ผ่านแถบ ตัดแถบ',
+    inputs: ['เข้า'], outputs: ['ออก'],
+    params: [
+      { key: 'type', label: 'ชนิด', kind: 'select', def: 'lowpass',
+        options: [['lowpass', 'ผ่านความถี่ต่ำ'], ['highpass', 'ผ่านความถี่สูง'], ['bandpass', 'ผ่านแถบความถี่'], ['notch', 'ตัดแถบ (notch)']] },
+      { key: 'freq', label: 'ความถี่ตัด', kind: 'range', min: 20, max: 20000, log: true, step: 1, def: 1000, port: true },
+      { key: 'q', label: 'ค่า Q', kind: 'range', min: 0.1, max: 50, log: true, step: 0.01, def: 0.71, port: true },
+      { key: 'bypass', label: 'ข้ามตัวกรอง', kind: 'toggle', def: false, port: true },
+    ],
+    create(ctx, p) {
+      const inp = ctx.createGain(), out = ctx.createGain(), bq = ctx.createBiquadFilter();
+      bq.type = p.type; bq.frequency.value = p.freq; bq.Q.value = p.q;
+      bq.connect(out);
+      const route = () => { inp.disconnect(); inp.connect(p.bypass ? out : bq); };
+      route();
+      return {
+        inputs: [inp], outputs: [out], bq,
+        set(k, v) {
+          if (k === 'type') bq.type = v;
+          else if (k === 'freq') ramp(bq.frequency, v, ctx, 0.01);
+          else if (k === 'q') ramp(bq.Q, v, ctx, 0.01);
+          else if (k === 'bypass') route();
+        },
+        dispose() { inp.disconnect(); bq.disconnect(); out.disconnect(); },
+      };
+    },
+    draw(n, g, W, H) {
+      if (!n._fr || n._fr.length !== W) {
+        n._fr = new Float32Array(W); n._mag = new Float32Array(W); n._ph = new Float32Array(W);
+        for (let i = 0; i < W; i++) n._fr[i] = 20 * Math.pow(1000, i / (W - 1));
+      }
+      n.audio.bq.getFrequencyResponse(n._fr, n._mag, n._ph);
+      clearView(g, W, H);
+      const top = 18, bot = -42, y = (db) => ((top - db) / (top - bot)) * H, byp = n.pe.bypass;
+      g.strokeStyle = COL.grid; g.lineWidth = 1;
+      [100, 1000, 10000].forEach((f) => { const x = (Math.log(f / 20) / Math.log(1000)) * W; g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H); g.stroke(); });
+      g.strokeStyle = COL.axis; g.beginPath(); g.moveTo(0, y(0) + 0.5); g.lineTo(W, y(0) + 0.5); g.stroke();
+      const path = () => {
+        g.beginPath();
+        for (let i = 0; i < W; i++) {
+          const db = byp ? 0 : Math.max(bot - 5, 20 * Math.log10(n._mag[i] || 1e-6));
+          i ? g.lineTo(i, y(db)) : g.moveTo(i, y(db));
+        }
+      };
+      path(); g.lineTo(W, H); g.lineTo(0, H); g.closePath();
+      g.fillStyle = byp ? 'rgba(90,90,100,.12)' : 'rgba(163,133,242,.16)'; g.fill();
+      path(); g.strokeStyle = byp ? '#55555f' : CATS.process.color; g.lineWidth = 1.5; g.stroke();
+      g.fillStyle = COL.txt; g.font = '9px ' + FONT;
+      g.fillText(byp ? 'ข้ามตัวกรอง' : `ตัดที่ ${fmtHz(n.pe.freq)} Hz`, 4, 11);
+    },
+  };
+
+  DEFS.mix = {
+    title: 'Σ รวมคลื่น', cat: 'mix',
+    desc: 'ซ้อนทับคลื่น y = Σ xᵢ',
+    inputs: ['เข้า 1', 'เข้า 2', 'เข้า 3', 'เข้า 4'], outputs: ['ผลรวม'],
+    params: [{ key: 'gain', label: 'อัตราขยาย ×', kind: 'range', min: 0, max: 2, step: 0.01, def: 1, port: true }],
+    create(ctx, p) {
+      const sum = ctx.createGain(); sum.gain.value = p.gain;
+      const ins = [0, 1, 2, 3].map(() => { const g = ctx.createGain(); g.connect(sum); return g; });
+      return { inputs: ins, outputs: [sum], set(k, v) { ramp(sum.gain, v, ctx); }, dispose() { ins.forEach((g) => g.disconnect()); sum.disconnect(); } };
+    },
+  };
+
+  /* =====================================================================
+   *  วิเคราะห์
+   * ===================================================================== */
+  DEFS.scope = {
+    title: 'ออสซิลโลสโคป', cat: 'analyze', view: 'scope', viewH: 92,
+    desc: 'ดูรูปคลื่นตามเวลา x(t)',
+    inputs: ['เข้า'], outputs: ['ผ่าน'],
+    params: [
+      { key: 'win', label: 'ช่วงเวลา ms', kind: 'range', min: 1, max: 600, log: true, step: 0.1, def: 10 },
+      { key: 'zoom', label: 'ซูมแนวตั้ง', kind: 'range', min: 0.25, max: 8, log: true, step: 0.01, def: 1 },
+    ],
+    create(ctx) {
+      const an = ctx.createAnalyser(); an.fftSize = 32768; an.smoothingTimeConstant = 0;
+      return { inputs: [an], outputs: [an], an, buf: new Float32Array(an.fftSize), dispose() { an.disconnect(); } };
+    },
+    draw(n, g, W, H, ctx, tick) {
+      const { an, buf } = n.audio; an.getFloatTimeDomainData(buf);
+      const L = buf.length, sr = ctx.sampleRate;
+      const N = Math.min(L - 2, Math.max(16, Math.round((n.pe.win / 1000) * sr)));
+      let s = L - N;
+      if (n.pe.win <= 80) {
+        const lim = Math.max(1, s - Math.round(sr * 0.05));
+        for (let i = s; i > lim; i--) if (buf[i - 1] < 0 && buf[i] >= 0) { s = i; break; }
+      }
+      clearView(g, W, H);
+      g.strokeStyle = COL.grid; g.lineWidth = 1;
+      for (let i = 1; i < 6; i++) { const x = Math.round((i * W) / 6) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+      [0.25, 0.75].forEach((f) => { g.beginPath(); g.moveTo(0, Math.round(f * H) + 0.5); g.lineTo(W, Math.round(f * H) + 0.5); g.stroke(); });
+      g.strokeStyle = COL.axis; g.beginPath(); g.moveTo(0, H / 2 + 0.5); g.lineTo(W, H / 2 + 0.5); g.stroke();
+
+      const mid = H / 2, amp = (H / 2) * 0.9 * n.pe.zoom;
+      let pk = 0, ss = 0;
+      for (let i = s; i < s + N; i++) { const v = buf[i]; ss += v * v; const a = v < 0 ? -v : v; if (a > pk) pk = a; }
+      g.save(); g.beginPath(); g.rect(0, 0, W, H); g.clip();
+      g.strokeStyle = COL.trace; g.lineWidth = 1.3; g.beginPath();
+      if (N > W * 2) {
+        const spp = N / W;
+        for (let x = 0; x < W; x++) {
+          let mn = 1e9, mx = -1e9;
+          const i0 = s + Math.floor(x * spp), i1 = Math.min(L, s + Math.floor((x + 1) * spp));
+          for (let i = i0; i < i1; i++) { const v = buf[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+          g.moveTo(x + 0.5, mid - mx * amp); g.lineTo(x + 0.5, mid - mn * amp + 0.6);
+        }
+      } else {
+        for (let j = 0; j < N; j++) { const x = (j / (N - 1)) * W, yv = mid - buf[s + j] * amp; j ? g.lineTo(x, yv) : g.moveTo(x, yv); }
+      }
+      g.stroke(); g.restore();
+      g.fillStyle = COL.txt; g.font = '9px ' + FONT;
+      g.fillText(`${n.pe.win < 10 ? n.pe.win.toFixed(1) : Math.round(n.pe.win)} ms`, 4, H - 4);
+      if (tick % 5 === 0 && n.readout) {
+        const rms = Math.sqrt(ss / N), db = rms > 1e-5 ? (20 * Math.log10(rms)).toFixed(1) : '−∞';
+        n.readout.innerHTML = `<b>ค่ายอด</b> ${pk.toFixed(2)} <b>· ระดับ</b> ${db} dB`;
+      }
+    },
+  };
+
+  DEFS.fft = {
+    title: 'สเปกตรัม (FFT)', cat: 'analyze', view: 'fft', viewH: 92,
+    desc: 'ดูองค์ประกอบความถี่ X(f)',
+    inputs: ['เข้า'], outputs: ['ผ่าน'],
+    params: [
+      { key: 'fmax', label: 'ถึงความถี่', kind: 'select', def: '5000',
+        options: [['1000', '1 kHz'], ['2000', '2 kHz'], ['5000', '5 kHz'], ['20000', '20 kHz']] },
+      { key: 'scale', label: 'แกนความถี่', kind: 'select', def: 'log', options: [['log', 'ลอการิทึม'], ['lin', 'เชิงเส้น']] },
+      { key: 'tolog', label: 'บันทึกยอด', kind: 'toggle', def: true, labels: ['ลง Log', 'ไม่บันทึก'] },
+    ],
+    create(ctx, p, env) {
+      const an = ctx.createAnalyser(); an.fftSize = 16384; an.smoothingTimeConstant = 0.72;
+      an.minDecibels = -110; an.maxDecibels = -10;
+      return { inputs: [an], outputs: [an], an, log: env.log, buf: new Float32Array(an.frequencyBinCount), dispose() { an.disconnect(); } };
+    },
+    draw(n, g, W, H, ctx, tick) {
+      const { an, buf } = n.audio; an.getFloatFrequencyData(buf);
+      const sr = ctx.sampleRate, binHz = sr / an.fftSize;
+      const fmax = +n.pe.fmax, log = n.pe.scale === 'log', fmin = log ? 20 : 0;
+      const X = (f) => (log ? (Math.log(Math.max(f, fmin) / fmin) / Math.log(fmax / fmin)) * W : (f / fmax) * W);
+      const F = (x) => (log ? fmin * Math.pow(fmax / fmin, x / W) : (x / W) * fmax);
+      const lo = -100, hi = -15, Y = (db) => ((hi - db) / (hi - lo)) * H;
+
+      clearView(g, W, H);
+      g.font = '8px ' + FONT;
+      const ticks = log ? [50, 100, 200, 500, 1000, 2000, 5000, 10000] : [0.2, 0.4, 0.6, 0.8].map((k) => k * fmax);
+      ticks.filter((f) => f < fmax).forEach((f) => {
+        const x = Math.round(X(f)) + 0.5;
+        g.strokeStyle = COL.grid; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+        g.fillStyle = '#4a4a55'; g.fillText(fmtHz(f), x + 2, H - 3);
+      });
+
+      g.beginPath(); g.moveTo(0, H);
+      for (let x = 0; x <= W; x++) {
+        const b0 = Math.floor(F(x) / binHz), b1 = Math.max(b0 + 1, Math.ceil(F(x + 1) / binHz));
+        let m = -200;
+        for (let b = b0; b < b1 && b < buf.length; b++) if (buf[b] > m) m = buf[b];
+        g.lineTo(x, Y(Math.max(lo, m)));
+      }
+      g.lineTo(W, H); g.closePath();
+      const grd = g.createLinearGradient(0, 0, 0, H);
+      grd.addColorStop(0, 'rgba(124,208,255,.55)'); grd.addColorStop(1, 'rgba(47,149,207,.05)');
+      g.fillStyle = grd; g.fill();
+      g.strokeStyle = COL.trace; g.lineWidth = 1.1; g.stroke();
+
+      let kb = -1, mv = -200;
+      const bmin = Math.max(1, Math.floor(Math.max(fmin, 15) / binHz)), bmax = Math.min(buf.length - 2, Math.floor(fmax / binHz));
+      for (let b = bmin; b <= bmax; b++) if (buf[b] > mv) { mv = buf[b]; kb = b; }
+      let txt = '<b>ยอด</b> —', peak = null;
+      if (kb > 0 && mv > -85) {
+        const a = buf[kb - 1], bb = buf[kb], c = buf[kb + 1];
+        const d = a - 2 * bb + c, off = d ? (0.5 * (a - c)) / d : 0;
+        const fp = (kb + off) * binHz, xp = X(fp);
+        g.strokeStyle = 'rgba(200,224,76,.7)'; g.setLineDash([2, 2]);
+        g.beginPath(); g.moveTo(xp + 0.5, 0); g.lineTo(xp + 0.5, H); g.stroke(); g.setLineDash([]);
+        txt = `<b>ยอดที่</b> ${fp < 1000 ? fp.toFixed(1) : (fp / 1000).toFixed(2) + 'k'} Hz <b>·</b> ${mv.toFixed(0)} dB`;
+        peak = { f: fp, db: mv };
+      }
+      if (tick % 6 === 0 && n.readout) n.readout.innerHTML = txt;
+      n._peak = peak;
+      if (n.pe.tolog) logPeak(n, peak);
+    },
+  };
+
+  // บันทึกยอดความถี่ลง Log เมื่อยอดเปลี่ยน (เกินครึ่งเสียง) และนิ่งพอ — ไม่บันทึกทุกเฟรม
+  const NOTE = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  const noteOf = (f) => {
+    const m = 69 + 12 * Math.log2(f / 440), r = Math.round(m), c = Math.round((m - r) * 100);
+    return { key: r, name: NOTE[((r % 12) + 12) % 12] + (Math.floor(r / 12) - 1), cents: c };
+  };
+  function logPeak(n, peak) {
+    const now = performance.now(), key = peak ? noteOf(peak.f).key : 'quiet';
+    if (key !== n._pk) { n._pk = key; n._pt = now; return; }                 // เพิ่งเปลี่ยน → รอให้นิ่งก่อน
+    const held = now - n._pt;
+    if (!peak) {
+      if (held > 250) n._pLogged = 'quiet';                                  // เงียบสั้น ๆ → โน้ตถัดไปบันทึกใหม่ได้แม้เป็นโน้ตเดิม
+      if (n._pAny && !n._qLogged && held > 2000) { n._qLogged = true; n.audio.log('เงียบ — ไม่พบยอดความถี่ที่ชัดเจน', 'info', n); }
+      return;
+    }
+    if (key === n._pLogged || held < 250 || now - (n._pLt || 0) < 1000) return;
+    n._pLogged = key; n._pAny = true; n._qLogged = false; n._pLt = now;
+    const nt = noteOf(peak.f), f = peak.f < 1000 ? peak.f.toFixed(1) + ' Hz' : (peak.f / 1000).toFixed(3) + ' kHz';
+    n.audio.log(`ยอดความถี่ ${f} ≈ โน้ต ${nt.name} (${nt.cents >= 0 ? '+' : ''}${nt.cents} เซนต์) · ${peak.db.toFixed(0)} dB`, 'info', n);
+  }
+
+  DEFS.meter = {
+    title: 'มาตรวัดระดับเสียง', cat: 'analyze', view: 'meter', viewH: 26,
+    desc: 'วัดความดัง (dBFS)',
+    inputs: ['เข้า'], outputs: ['ผ่าน'],
+    params: [],
+    create(ctx) {
+      const an = ctx.createAnalyser(); an.fftSize = 2048;
+      return { inputs: [an], outputs: [an], an, buf: new Float32Array(2048), lvl: -100, hold: -100, dispose() { an.disconnect(); } };
+    },
+    draw(n, g, W, H, ctx, tick) {
+      const a = n.audio; a.an.getFloatTimeDomainData(a.buf);
+      let ss = 0; for (let i = 0; i < a.buf.length; i++) ss += a.buf[i] * a.buf[i];
+      const db = Math.max(-80, 20 * Math.log10(Math.sqrt(ss / a.buf.length) + 1e-9));
+      a.lvl = db > a.lvl ? db : a.lvl - 0.8;
+      a.hold = db > a.hold ? db : a.hold - 0.15;
+      clearView(g, W, H);
+      const X = (d) => ((d + 80) / 80) * W;
+      const grd = g.createLinearGradient(0, 0, W, 0);
+      grd.addColorStop(0, '#3fae6a'); grd.addColorStop(0.7, '#c8e04c'); grd.addColorStop(0.88, '#f0b44e'); grd.addColorStop(1, '#f0584e');
+      g.fillStyle = '#17171c'; g.fillRect(0, 6, W, H - 12);
+      g.fillStyle = grd; g.fillRect(0, 6, X(a.lvl), H - 12);
+      g.fillStyle = '#fff'; g.fillRect(X(a.hold) - 1, 4, 2, H - 8);
+      g.fillStyle = COL.bg;
+      for (let d = -70; d < 0; d += 10) g.fillRect(X(d), 6, 1, H - 12);
+      if (tick % 6 === 0 && n.readout) n.readout.innerHTML = `<b>ระดับ</b> ${a.lvl.toFixed(1)} dBFS`;
+    },
+  };
+
+  DEFS.watch = {
+    title: 'แสดงค่า', cat: 'analyze', view: 'watch', viewH: 54, noPull: true,
+    desc: 'แสดงตัวเลขและกราฟค่าตามเวลา',
+    inputs: [], outputs: [], vouts: ['ค่า'],
+    params: [{ key: 'x', label: 'ค่าเข้า', kind: 'num', def: 0, port: true }],
+    compute(n) {
+      const v = +n.pe.x;
+      if (!n._hist) { n._hist = new Float32Array(180); n._hi = 0; }
+      n._hist[n._hi] = v; n._hi = (n._hi + 1) % n._hist.length;
+      return [v];
+    },
+    draw(n, g, W, H) {
+      clearView(g, W, H);
+      const h = n._hist;
+      if (h) {
+        let mn = Infinity, mx = -Infinity;
+        for (let i = 0; i < h.length; i++) { if (h[i] < mn) mn = h[i]; if (h[i] > mx) mx = h[i]; }
+        const span = mx - mn || 1;
+        g.beginPath();
+        for (let i = 0; i < h.length; i++) {
+          const v = h[(n._hi + i) % h.length], x = (i / (h.length - 1)) * W, y = H - 6 - ((v - mn) / span) * (H - 22);
+          i ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.strokeStyle = 'rgba(124,208,255,.55)'; g.lineWidth = 1.2; g.stroke();
+      }
+      g.fillStyle = '#e7e7ec'; g.font = '600 17px "JetBrains Mono", monospace';
+      g.fillText(fmtV(n.vout ? n.vout[0] : 0), 6, 20);
+    },
+  };
+
+  /* =====================================================================
+   *  เอาต์พุต
+   * ===================================================================== */
+  DEFS.speaker = {
+    title: 'ลำโพง', cat: 'output',
+    desc: 'ส่งเสียงออก (ผ่านตัวจำกัดเสียงเพื่อถนอมหู)',
+    inputs: ['เข้า'], outputs: [],
+    params: [
+      { key: 'vol', label: 'ความดัง', kind: 'range', min: 0, max: 1, step: 0.01, def: 0.8, port: true },
+      { key: 'mute', label: 'ปิดเสียง', kind: 'toggle', def: false, port: true },
+    ],
+    create(ctx, p, env) {
+      const g = ctx.createGain(); g.gain.value = p.mute ? 0 : p.vol; g.connect(env.master);
+      return { inputs: [g], outputs: [], set() { ramp(g.gain, p.mute ? 0 : p.vol, ctx); }, dispose() { g.disconnect(); } };
+    },
+  };
+
+  /* ---------- วิธีใช้แบบละเอียด (การ์ด ? บนหัวโหนด) ---------- */
+  const HELP = {
+    file: ['กด “เลือกไฟล์…” หรือลากไฟล์เสียงจากเครื่องมาวางบนพื้นที่กราฟ (mp3, wav, ogg, m4a, flac)', 'ต่อ ● ออก ไปยังลำโพง สเปกตรัม หรือตัวกรอง เพื่อฟังและวิเคราะห์เสียงจริง', 'คลิกที่แถบความคืบหน้าเพื่อเลื่อนตำแหน่ง · ◆ ตำแหน่ง/ความยาว ใช้เป็นค่าตัวเลขได้', 'ไฟล์ถูกเก็บไว้ในเบราว์เซอร์เครื่องนี้ เปิดแอปใหม่ก็ยังอยู่ (ไฟล์ .json ที่บันทึกเก็บแค่ชื่อไฟล์)'],
+    osc: ['ปรับความถี่ (เสียงสูง-ต่ำ) แอมพลิจูด (ความดัง) และเฟส (จุดเริ่มของคลื่น)', 'ต่อ ● ออก ไปยังลำโพงเพื่อฟัง หรือออสซิลโลสโคปเพื่อดูรูปคลื่น', 'ตัวอย่าง: สองตัวที่ความถี่ต่างกัน 3 Hz รวมกัน → ได้ยินบีตส์ 3 ครั้งต่อวินาที'],
+    fft: ['ต่อคั่นเส้นเสียง ภาพแสดงว่าเสียงประกอบด้วยความถี่อะไรบ้าง (แกนนอน = ความถี่, แกนตั้ง = ความแรง dB)', 'เส้นประสีเหลือง = ยอดความถี่ที่แรงที่สุด', '“บันทึกยอด = ลง Log” → เมื่อยอดเปลี่ยนไปเกินครึ่งเสียงและนิ่งพอ จะบันทึกความถี่และชื่อโน้ต (เช่น 440 Hz ≈ A4) ลงแท็บบันทึก', 'ภาพเดียวกันแสดงขนาดใหญ่ใน “จอภาพสด” ของแท็บบันทึกด้วย'],
+    invert: ['คูณสัญญาณด้วย −1 รูปคลื่นจะกลับหัว', 'รวมกับคลื่นเดิมใน Σ รวมคลื่น → หักล้างกันจนเงียบ (หลักการหูฟังตัดเสียงรบกวน)'],
+    filter: ['ผ่านต่ำ: ตัดเสียงแหลมที่สูงกว่าความถี่ตัด · ผ่านสูง: ตัดเสียงทุ้ม', 'ตัดแถบ (notch): ตัดเฉพาะความถี่ใกล้ความถี่ตัด', 'ค่า Q สูง = ช่วงที่ตัดแคบและคมขึ้น'],
+    level: ['ต่อคั่นเส้นเสียง แล้วใช้ ◆ dB หรือ RMS เป็นค่าความดัง', 'หน่วงค่ามาก = ค่านิ่งขึ้นแต่ตอบสนองช้าลง'],
+    ev_tick: ['ทำงานซ้ำทุก ๆ กี่วินาทีตามที่ตั้ง เหมาะสำหรับตรวจค่าเป็นระยะ', 'ค่า ◆ “ครั้งที่” นับจำนวนครั้งที่ทำงาน'],
+    ev_var: ['เลือกตัวแปรที่ต้องการเฝ้าดู (หรือ “ทุกตัวแปร”)', 'ทำงานทุกครั้งที่ค่าเปลี่ยน ไม่ว่าจะเปลี่ยนจากแผงซ้ายหรือจากโหนดตั้งค่า', 'ใช้ ◆ ค่าก่อน/หลังเปลี่ยน เพื่อดูว่าเปลี่ยนจากอะไรเป็นอะไร'],
+    ev_button: ['กดปุ่มบนโหนดเพื่อส่งงานออกทาง ▶', 'เหมาะสำหรับสาธิตในห้องเรียน เช่น กดแล้วเล่นโน้ต'],
+    ev_key: ['พิมพ์ตัวอักษรของแป้นที่ต้องการ เช่น n', 'เมื่อกดแป้นนั้น (ขณะไม่ได้พิมพ์ในช่องข้อความ) จะส่งงานออกทาง ▶ และแป้นนั้นจะไม่ทำคีย์ลัดเดิม'],
+    ev_cross: ['ต่อค่าที่ต้องการเฝ้าดูเข้า ◆ ค่า และตั้งเกณฑ์', 'ข้ามขึ้น → ทาง “ขึ้นเกินเกณฑ์”, ข้ามลง → ทาง “ลงต่ำกว่าเกณฑ์”', 'ช่วงกันสั่นป้องกันไม่ให้ทำงานรัว ๆ เมื่อค่าแกว่งอยู่ใกล้เกณฑ์'],
+    branch: ['เส้นขาว ▶ เข้าทางซ้ายบน', 'ต่อค่าเข้า ◆ “เงื่อนไข” เช่น จากโหนดเปรียบเทียบ (ค่า ≠ 0 คือจริง)', 'จริง → ส่งงานออกทาง “ใช่” · เท็จ → ทาง “ไม่”', 'ตัวอย่าง: ถ้าเสียงดังเกิน −15 dB ให้ลดเสียง'],
+    multi: ['ต่อค่าที่ต้องการแยกเข้า ◆ “ตัวแปรควบคุม”', 'เท่ากับค่า: ไปสาขาที่ค่าตรงกันพอดี (เหมาะกับจำนวนเต็ม)', 'น้อยกว่าค่า: ไปสาขาแรกที่ x < ค่าของสาขา (ใช้แบ่งช่วง)', 'ไม่ตรงสาขาใด → ทาง “ค่าเริ่มต้น” · กด + เพิ่มสาขา / − ลบสาขา'],
+    seq: ['ส่งงานออกครบทั้ง 3 ทาง เรียงจากขั้นที่ 1 ไป 3', 'ใช้เมื่ออยากให้ทำหลายเรื่องต่อกันจากอีเวนต์เดียว'],
+    loop: ['ทำทาง “แต่ละรอบ” ซ้ำตั้งแต่ค่าเริ่มที่ถึงค่าถึง', 'ใช้ ◆ “รอบที่” เป็นค่าในแต่ละรอบ แล้วจึงไปทาง “เสร็จสิ้น”'],
+    wait: ['รอตามจำนวนวินาที แล้วจึงส่งงานออกทาง “ทำต่อ”', 'ระหว่างรอ อีเวนต์อื่นยังทำงานได้ตามปกติ'],
+    setvar: ['เลือกชื่อตัวแปร (สร้างที่แผงซ้ายก่อน)', 'ต่อค่าใหม่เข้า ◆ “ค่าตัวแปร” หรือพิมพ์เอง', '“ทำให้เกิดอีเวนต์ = ใช่” → อีเวนต์ “เมื่อตัวแปร…เปลี่ยนแปลง” จะทำงานด้วย'],
+    addvar: ['บวก “เพิ่มทีละ” เข้าตัวแปรทุกครั้งที่เส้นขาวมาถึง', 'ใส่ค่าลบเพื่อลดค่า เช่น นับถอยหลัง'],
+    setlocal: ['ตั้งชื่อตัวแปรเอง แล้วอ่านด้วยโหนด “รับตัวแปรเฉพาะที่” ชื่อเดียวกัน', 'ค่าอยู่เฉพาะระหว่างทำงาน ไม่ถูกบันทึกลงไฟล์'],
+    print: ['แสดงข้อความแจ้งเตือนกลางจอ และบันทึกลง Log ด้วย', 'เปิด “แสดงค่าด้วย” เพื่อต่อท้ายข้อความด้วยค่าตัวเลข'],
+    printstr: ['พิมพ์ข้อความลงบันทึก (Log) ที่แผงขวา แท็บ “บันทึก”', 'ใส่ {x} หรือ {y} ในข้อความเพื่อแทรกค่า เช่น “ความดัง = {x} dB”', 'เลือกระดับ ข้อมูล / คำเตือน / ข้อผิดพลาด เพื่อแยกสีในบันทึก', 'ข้อความซ้ำติดกันจะรวมเป็นบรรทัดเดียวพร้อมตัวนับ ×N'],
+    play: ['เล่นเสียงสั้น ๆ หนึ่งครั้งเมื่อเส้นขาวมาถึง', 'ต่อ ● เสียงออก ไปยังลำโพง (ผ่าน Σ ได้ถ้ามีหลายตัว)'],
+    getvar: ['เลือกตัวแปรกราฟ แล้วลาก ◆ ค่าตัวแปร ไปยังช่องที่ต้องการ', 'ค่าอัปเดตทันทีเมื่อตัวแปรเปลี่ยน'],
+    getlocal: ['เลือกชื่อที่ถูกสร้างด้วย “ตั้งค่าตัวแปรเฉพาะที่”', 'ถ้ายังไม่ถูกตั้งค่า จะไม่ส่งค่าออก (โหนดปลายทางจางลง)'],
+    random: ['ให้จำนวนเต็มสุ่มระหว่างขั้นต่ำถึงขีดจำกัด (รวมทั้งสองค่า)', 'สุ่มใหม่ทุกครั้งที่โหนดดำเนินการขอค่า'],
+    compare: ['เทียบป้อนค่า 1 กับป้อนค่า 2 ได้ 1 (จริง) หรือ 0 (เท็จ)', 'มักต่อผลลัพธ์เข้า “เงื่อนไข” ของโหนดสองสาขา'],
+    expr: ['พิมพ์สูตรโดยใช้ a, b, c และเวลา t เช่น 440 + 3*a^2', 'ใช้ฟังก์ชันได้ เช่น sin, cos, sqrt, abs, log, min, max'],
+    convert: ['แปลงค่าให้อยู่ในรูปที่ต้องการ เช่น ปัดเป็นจำนวนเต็มก่อนเข้าหลายสาขา'],
+  };
+  Object.entries(HELP).forEach(([k, v]) => { if (DEFS[k]) DEFS[k].help = v; });
+
+  window.SN_CATS = CATS;
+  window.SN_FAMS = FAMS;
+  window.SN_DEFS = DEFS;
+  window.SN_fmtV = fmtV;
+})();
