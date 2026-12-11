@@ -52,6 +52,9 @@
     get: (id) => graphs.find((d) => d.id === id),
     load: (id) => JSON.parse(JSON.stringify(docs.get(id) || null)),
     signals: () => P.signals || [],
+    macros: () => JSON.parse(JSON.stringify(P.macros || [])),
+    macro: (uid) => JSON.parse(JSON.stringify((P.macros || []).find((m) => m.uid === uid) || null)),
+    setMacro() {}, addMacros() { return 0; }, openMacro() {},
     setSignals() {}, report() {}, switchTo() {}, rename() {}, close() {}, newDoc() {}, newUiDoc() {}, uiChanged() {},
     broadcast(fromId, name, vals) {
       let k = 0; const from = (SH.get(fromId) || {}).name;
@@ -77,8 +80,18 @@
     uiKey(key) {
       if (!key) return false;
       const k = String(key).toUpperCase(); let hit = false;
-      U.liveList(uiDoc, rt).forEach(({ c, set, st }) => { if (c.kind === 'button' && st !== 'off' && c.key && String(c.key).toUpperCase() === k) { hit = true; SH.uiPress(c.idx, set.idx); } });
+      U.liveList(uiDoc, rt).forEach(({ c, set, st }) => {
+        if (st === 'off' || !c.key || String(c.key).toUpperCase() !== k) return;
+        if (c.kind === 'button') { hit = true; SH.uiPress(c.idx, set.idx); }
+        else if (c.kind === 'toggle') { hit = true; SH.uiInput(c.idx, set.idx, U.valueOf(c, rt) ? 0 : 1, true); }
+      });
       return hit;
+    },
+    uiInput(idx, setIdx, v, fin) {
+      rt.val[+idx] = +v || 0;
+      const data = { ctrl: +idx, set: +setIdx || 0, value: +v || 0, input: true, fin: !!fin };
+      each((a) => { if (a.receiveUi) a.receiveUi(data); });
+      notify('rt');
     },
     uiSet(idx, st) { if (!U.find(uiDoc, idx)) return false; rt.st[+idx] = st; notify('rt'); return true; },
     uiActivate(idx, on) { const f = U.find(uiDoc, idx); if (!f || !f.lib || f.c) return false; rt.act[+idx] = !!on; notify('rt'); return true; },
@@ -91,6 +104,7 @@
     const wrap = (k, fmt) => { const f = SH[k]; SH[k] = function (...a) { const r = f.apply(SH, a); trace(k, fmt(r, ...a), r !== false); return r; }; };
     const bad = (r, idx) => (r === false ? ` — ไม่พบดัชนี ${idx}` : '');
     wrap('uiPress', (r, idx, s) => `กด “${nm(idx)}” (ชุด ${nm(s)}) → เมื่อกลุ่มควบคุม UI เกิดผล`);
+    { const f0 = SH.uiInput; SH.uiInput = function (idx, s, v, fin) { const r = f0.apply(SH, arguments); if (fin) trace('uiPress', `ค่า “${nm(idx)}” = ${+(+v).toFixed(3)} → เมื่อค่าบนจอ UI เปลี่ยน`); return r; }; }
     wrap('uiSet', (r, idx, st) => `ตั้งสถานะ “${nm(idx)}” = ${ST[st] || st}${bad(r, idx)}`);
     wrap('uiActivate', (r, idx, on) => `${on ? 'เปิดใช้งาน' : 'ลบออก'} กลุ่มในคลัง “${nm(idx)}”${bad(r, idx)}`);
     wrap('uiText', (r, idx, t) => `ข้อความ “${nm(idx)}” = “${String(t).slice(0, 60)}”${bad(r, idx)}`);
@@ -114,7 +128,7 @@
     <div class="plstart"><div><b>${esc(O.title)}</b><button>▶ ${esc(O.start)}</button></div></div>`;
   document.body.appendChild(root);
   const win = root.querySelector('.plwin'), host = root.querySelector('.plhost');
-  scr = U.screen(host, { plain: true, onPress: (i, s) => SH.uiPress(i, s) });
+  scr = U.screen(host, { plain: true, onPress: (i, s) => SH.uiPress(i, s), onInput: (i, s, v, f) => SH.uiInput(i, s, v, f) });
   scr.update(uiDoc, rt);
 
   // ขนาดหน้าต่าง: กว้างตามที่ตั้ง (ไม่เกินหน้าต่างเบราว์เซอร์) สัดส่วนตามจอ UI · จอเล็ก/มือถือ = เต็มหน้าเว็บ

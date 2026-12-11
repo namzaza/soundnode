@@ -3,14 +3,14 @@
  * ฟอนต์จาก Google Fonts: ใช้สำเนาในเครื่องก่อน (ไม่ค่อยเปลี่ยน)
  * เพิ่มไฟล์ใหม่ในแอป → เพิ่มชื่อใน FILES และเปลี่ยน VERSION
  */
-const VERSION = 'soundnode-v2';
+const VERSION = 'soundnode-v3';
 const FONTS = 'soundnode-fonts';
 const FILES = [
   './', 'index.html', 'ui.html', 'manifest.webmanifest',
   'css/style.css', 'css/ui.css',
   'js/nodes/core.js', 'js/nodes/source.js', 'js/nodes/event.js', 'js/nodes/flow.js', 'js/nodes/action.js',
   'js/nodes/query.js', 'js/nodes/calc.js', 'js/nodes/process.js', 'js/nodes/analyze.js', 'js/nodes/output.js',
-  'js/nodes/ui.js', 'js/nodes/help.js',
+  'js/nodes/ui.js', 'js/nodes/macro.js', 'js/nodes/help.js',
   'js/presets.js', 'js/snfile.js', 'js/ui-runtime.js', 'js/shell.js', 'js/app.js', 'js/ui-editor.js', 'js/pwa.js', 'js/export-app.js', 'js/player.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
 ];

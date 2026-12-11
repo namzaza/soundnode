@@ -27,12 +27,47 @@
     params: [{ key: 'only', label: 'เฉพาะ (0 = ทุกปุ่ม)', kind: 'uisel', ui: 'any', any: true, def: 0 }],
     on: 'uigroup',
     handle(n, d) {
+      if (d.input) return null;                       // แถบเลื่อน/สวิตช์ → โหนด “เมื่อค่าบนจอ UI เปลี่ยน”
       const only = Math.round(+n.params.only || 0);
       if (only && only !== d.ctrl && only !== d.set) return null;
       n.vout = [+(String(n.id).replace(/\D/g, '')) || 0, d.set, d.ctrl]; n._got = (n._got || 0) + 1;
       return 0;
     },
     readout(n) { return n._got ? `<b>กด</b> ${label(n.vout[2])} · ${n._got} ครั้ง` : '<span class="na">รอกดปุ่มบนจอ UI</span>'; },
+  };
+
+  DEFS.ev_ui_value = {
+    title: 'เมื่อค่าบนจอ UI เปลี่ยน', cat: 'event',
+    desc: 'ทำงานเมื่อผู้ใช้ลากแถบเลื่อนหรือกดสวิตช์เปิด–ปิดบนจอ UI — ได้ค่าใหม่ทันที (เช่น นำไปตั้งความถี่ ความดัง)',
+    inputs: [], outputs: [], exec: { in: false, outs: [''] },
+    vouts: ['ค่าใหม่', 'ดัชนีกลุ่มควบคุม UI', 'ปล่อยมือแล้ว'], vtypes: ['num', 'int', 'bool'],
+    params: [
+      { key: 'only', label: 'เฉพาะ (0 = ทุกชิ้น)', kind: 'uisel', ui: 'input', any: true, def: 0 },
+      { key: 'when', label: 'ทำงานเมื่อ', kind: 'select', def: 'drag', options: [['drag', 'ทุกครั้งที่ค่าเปลี่ยน (ขณะลาก)'], ['end', 'ตอนปล่อยมือเท่านั้น']] },
+    ],
+    on: 'uigroup',
+    handle(n, d) {
+      if (!d.input) return null;
+      const only = Math.round(+n.params.only || 0);
+      if (only && only !== d.ctrl && only !== d.set) return null;
+      if (n.params.when === 'end' && !d.fin) return null;
+      n.vout = [+d.value || 0, d.ctrl, d.fin ? 1 : 0]; n._got = (n._got || 0) + 1;
+      return 0;
+    },
+    readout(n) { return n._got ? `${label(n.vout[1])} = <b>${+(+n.vout[0]).toFixed(3)}</b> · ${n._got} ครั้ง` : '<span class="na">รอลากแถบเลื่อน / กดสวิตช์บนจอ UI</span>'; },
+  };
+
+  DEFS.ui_get = {
+    title: 'รับค่าจากจอ UI', cat: 'query',
+    desc: 'อ่านค่าปัจจุบันของแถบเลื่อน สวิตช์ หรือแถบความคืบหน้าบนจอ UI ตลอดเวลา — ต่อเข้าช่อง ◆ ได้โดยไม่ต้องใช้เส้นขาว',
+    inputs: [], outputs: [], vouts: ['ค่า'], vtypes: ['num'],
+    params: [IDX('input', 'ดัชนีแถบเลื่อน / สวิตช์')],
+    compute(n) {
+      const H = hub(), d = H && H.uiDoc(), U = window.SN_UI, f = d && U && U.find(d, Math.round(+n.pe.idx || 0));
+      if (!f || !f.c) { n._miss = true; return [null]; }
+      n._miss = false; return [U.valueOf(f.c, H.uiRt())];
+    },
+    readout(n) { return n._miss ? '<span class="na">เลือกแถบเลื่อน / สวิตช์</span>' : `${label(Math.round(+n.pe.idx))} = <b>${+(+n.vout[0]).toFixed(3)}</b>`; },
   };
 
   DEFS.ui_state = {
@@ -80,7 +115,7 @@
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
       IDX('ctrl'),
-      { key: 'mode', label: 'ตั้ง', kind: 'select', def: 'text', options: [['text', 'ข้อความ'], ['value', 'ค่าแถบความคืบหน้า']] },
+      { key: 'mode', label: 'ตั้ง', kind: 'select', def: 'text', options: [['text', 'ข้อความ'], ['value', 'ค่า (แถบความคืบหน้า / แถบเลื่อน / สวิตช์)']] },
       { key: 'text', label: 'ข้อความ ({x} = ค่า)', kind: 'text', def: 'ความถี่ {x} Hz', port: true },
       { key: 'x', label: 'ค่า x', kind: 'num', def: 0, port: true, anyval: true },
       { key: 'dec', label: 'ทศนิยม', kind: 'num', def: 1, type: 'int' },
@@ -102,5 +137,7 @@
     ui_liboff: { sub: 'กลุ่มควบคุม UI' },
     ui_layout: { sub: 'กลุ่มควบคุม UI' },
     ui_text: { sub: 'กลุ่มควบคุม UI' },
+    ev_ui_value: { sub: 'กลุ่มควบคุม UI' },
+    ui_get: { sub: 'กลุ่มควบคุม UI' },
   });
 })();

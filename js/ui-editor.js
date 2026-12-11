@@ -58,7 +58,7 @@
     if (!SH) return;
     ftList.innerHTML = '';
     SH.tabs().forEach((d) => {
-      const t = el('div', 'ftab' + (d.cur ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : ''));
+      const t = el('div', 'ftab' + (d.cur ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : d.kind === 'macro' ? ' macro' : ''));
       t.title = d.name + (d.cur ? ' · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ' : '');
       t.innerHTML = '<i class="run"></i><span class="ftn"></span><button class="ftx" title="ปิดแท็บ">×</button>';
       const nm = t.querySelector('.ftn'); nm.textContent = d.name;
@@ -473,8 +473,39 @@
     selectIn(b, STATES.map(([k, t]) => [k, t]), () => (c.show === false ? 'hide' : c.state0), (v) => { c.show = true; c.state0 = v; live(c); renderTree(); renderRight(); });
     const note = el('div', 'unote', 'เปิด = แสดงและกดได้ · ซ่อน = มองไม่เห็น แต่ปุ่มลัดแป้นพิมพ์ยังใช้ได้ · ปิด = ไม่แสดงและไม่ทำงาน — เปลี่ยนขณะทำงานด้วยโหนด “ตั้งค่าสถานะกลุ่มควบคุม UI”'); b.appendChild(note);
 
-    b = sec({ text: 'ตั้งค่ากล่องข้อความ', button: 'ตั้งค่าปุ่ม', bar: 'ตั้งค่าแถบความคืบหน้า', icon: 'ตั้งค่าไอคอน / รูปภาพ', panel: 'ตั้งค่าแผงพื้นหลัง' }[c.kind]);
-    if (c.kind === 'text' || c.kind === 'button') {
+    b = sec({ text: 'ตั้งค่ากล่องข้อความ', button: 'ตั้งค่าปุ่ม', bar: 'ตั้งค่าแถบความคืบหน้า', icon: 'ตั้งค่าไอคอน / รูปภาพ', panel: 'ตั้งค่าแผงพื้นหลัง', slider: 'ตั้งค่าแถบเลื่อน', toggle: 'ตั้งค่าสวิตช์เปิด–ปิด' }[c.kind]);
+    if (c.kind === 'slider' || c.kind === 'toggle') {
+      lab(b, 'ป้ายข้อความ');
+      const t = el('input', 'utext'); t.value = c.text || ''; t.spellcheck = false;
+      t.addEventListener('input', () => { c.text = t.value; live(c); }); t.addEventListener('change', () => commit()); t.addEventListener('keydown', (e) => e.stopPropagation()); b.appendChild(t);
+      const g = el('div', 'ugrid2'); b.appendChild(g);
+      if (c.kind === 'slider') {
+        numIn(g, 'ต่ำสุด', () => c.min, (v) => { c.min = v; live(c); }, { step: 'any' });
+        numIn(g, 'สูงสุด', () => c.max, (v) => { c.max = v; live(c); }, { step: 'any' });
+        numIn(g, 'ขั้น', () => c.step, (v) => { c.step = Math.max(0, v); live(c); }, { step: 'any', min: 0 });
+        numIn(g, 'ค่าเริ่มต้น', () => c.value, (v) => { c.value = v; live(c); }, { step: 'any' });
+        numIn(g, 'ทศนิยม', () => c.dec || 0, (v) => { c.dec = clamp(Math.round(v), 0, 6); live(c); }, { min: 0, max: 6 });
+        const uw = el('label', 'unum', '<span>หน่วย</span>'), ui = el('input'); ui.value = c.unit || ''; ui.placeholder = 'เช่น Hz';
+        ui.addEventListener('keydown', (e) => e.stopPropagation()); ui.addEventListener('change', () => { c.unit = ui.value.trim(); live(c); commit(); });
+        uw.appendChild(ui); g.appendChild(uw);
+        colorIn(b, 'สีแถบ', c, 'fill'); colorIn(b, 'สีปุ่มเลื่อน', c, 'knob');
+        toggleIn(b, 'แสดงตัวเลข', () => !!c.showText, (v) => { c.showText = v; live(c); });
+      } else {
+        toggleIn(b, 'เริ่มต้นเป็น “เปิด”', () => !!+c.value, (v) => { c.value = v ? 1 : 0; live(c); });
+        const kw = el('label', 'unum', '<span>ปุ่มลัด</span>'), ki = el('input'); ki.maxLength = 1; ki.value = c.key || ''; ki.placeholder = '—'; ki.title = 'แป้นพิมพ์ 1 ตัว — กดแล้วสลับเปิด/ปิด';
+        ki.addEventListener('keydown', (e) => e.stopPropagation()); ki.addEventListener('change', () => { c.key = ki.value.trim().toUpperCase(); ki.value = c.key; live(c); commit(); });
+        kw.appendChild(ki); g.appendChild(kw);
+        colorIn(b, 'สีตอนเปิด', c, 'on'); colorIn(b, 'สีตอนปิด', c, 'off');
+      }
+      lab(b, 'ขนาดตัวอักษร');
+      selectIn(b, sizes([12, 14, 16, 18, 20, 24, 28, 32], c.size), () => String(c.size), (v) => { c.size = +v; live(c); });
+      colorIn(b, 'สีข้อความ', c, 'color', 'alpha');
+      colorIn(b, 'สีพื้นหลัง', c, 'bg', 'bgA');
+      numIn(b, 'มุมโค้ง', () => c.radius || 0, (v) => { c.radius = Math.max(0, v); live(c); }, { min: 0 });
+      b.appendChild(el('div', 'unote', c.kind === 'slider'
+        ? 'ผู้ใช้ลากบนจอ → โหนด “เมื่อค่าบนจอ UI เปลี่ยน” ได้ค่าใหม่ · หรือใช้โหนด “รับค่าจากจอ UI” ต่อเข้าช่องความถี่/ความดังตรง ๆ · ตั้งค่าจากกราฟด้วย “ตั้งข้อความ / ค่า…” โหมดค่า'
+        : 'กดบนจอ (หรือปุ่มลัด) → ค่า 1 = เปิด / 0 = ปิด ส่งไปที่โหนด “เมื่อค่าบนจอ UI เปลี่ยน” · อ่านตลอดเวลาด้วย “รับค่าจากจอ UI”'));
+    } else if (c.kind === 'text' || c.kind === 'button') {
       lab(b, 'ขนาดตัวอักษร');
       selectIn(b, sizes([10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 56, 64, 72], c.size), () => String(c.size), (v) => { c.size = +v; live(c); });
       toggleIn(b, 'ขนาดตัวอักษรปรับอัตโนมัติ', () => !!c.auto, (v) => { c.auto = v; live(c); });
@@ -580,7 +611,7 @@
   /* ---------------- โหมดทดลองใช้ ---------------- */
   let scr = null;
   function runScreen() {
-    if (!scr) scr = U.screen($('#urun'), { onPress: (i, s) => { if (SH) SH.uiPress(i, s); } });
+    if (!scr) scr = U.screen($('#urun'), { onPress: (i, s) => { if (SH) SH.uiPress(i, s); }, onInput: (i, s, v, f) => { if (SH && SH.uiInput) SH.uiInput(i, s, v, f); } });
     const d = SH && SH.uiDoc ? SH.uiDoc() : doc, rt = SH && SH.uiRt ? SH.uiRt() : U.initRt(doc);
     scr.update(d, rt);
   }

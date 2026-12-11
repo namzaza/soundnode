@@ -13,6 +13,9 @@
   try { SH = DOC_ID && window.parent !== window && window.parent.SN_SHELL ? window.parent.SN_SHELL : null; } catch (e) { SH = null; }
   const DOC_KEY = (id) => 'soundnode.doc.' + id;
   let closed = false;
+  // แท็บ “ตัวจัดการจุดเชื่อม”: กราฟข้างในของจุดเชื่อมผสม (uid ของนิยาม)
+  const MACRO = (() => { try { const d = SH && SH.get && SH.get(DOC_ID); return d && d.kind === 'macro' ? d.mid : null; } catch (e) { return null; } })();
+  if (MACRO) document.documentElement.classList.add('macro-mode');
 
   const DEFS = window.SN_DEFS, CATS = window.SN_CATS, FAMS = window.SN_FAMS, PRESETS = window.SN_PRESETS, INTRO = window.SN_INTRO, fmtV = window.SN_fmtV, nice = window.SN_nice;
   const fmtAny = (v) => (Array.isArray(v) ? nice(v) : fmtV(v));
@@ -117,6 +120,40 @@
     return k;
   }
   function receiveSignal(name, vals, from) { if (!closed) sigEvents.push({ name: String(name), vals, from }); }
+
+  /* ---------- จุดเชื่อมผสม: นิยามของโปรเจกต์ (เก็บที่ตัวจัดการแท็บ · เปิดหน้าเดี่ยวเก็บในเครื่อง) ---------- */
+  const MC = window.SN_MACRO;
+  const MAC_KEY = 'soundnode.macros';
+  let localMacros = [];
+  try { localMacros = JSON.parse(localStorage.getItem(MAC_KEY) || '[]') || []; } catch (e) { localMacros = []; }
+  const hasShellMacros = () => !!(SH && SH.macros);
+  const macroList = () => (hasShellMacros() ? SH.macros() : localMacros);
+  const macroGet = (uid) => (hasShellMacros() ? SH.macro(uid) : JSON.parse(JSON.stringify(localMacros.find((m) => m.uid === uid) || null)));
+  function macroPut(m, quiet) {
+    if (hasShellMacros()) { SH.setMacro(m, quiet ? DOC_ID : null); return; }
+    const i = localMacros.findIndex((x) => x.uid === m.uid); if (i < 0) localMacros.push(m); else localMacros[i] = m;
+    try { localStorage.setItem(MAC_KEY, JSON.stringify(localMacros)); } catch (e) {}
+    if (!quiet) onMacros();
+  }
+  function macroAdd(list) {
+    if (!list || !list.length) return 0;
+    if (hasShellMacros()) return SH.addMacros(list) || 0;
+    let k = 0; list.forEach((m) => { if (m && m.uid && !localMacros.some((x) => x.uid === m.uid)) { localMacros.push(m); k++; } });
+    if (k) { try { localStorage.setItem(MAC_KEY, JSON.stringify(localMacros)); } catch (e) {} onMacros(); }
+    return k;
+  }
+  const isMcType = (t) => /^mc_/.test(t) && t !== 'mc_in' && t !== 'mc_out';
+  // นิยามที่กราฟนี้ใช้ (รวมที่ซ้อนอยู่ข้างใน) → แนบไปกับไฟล์ .snode
+  function macrosUsed(types) {
+    const out = new Map(), st = [...types].filter(isMcType).map((t) => t.slice(3));
+    while (st.length) {
+      const uid = st.pop(); if (out.has(uid)) continue;
+      const m = macroGet(uid); if (!m) continue;
+      out.set(uid, m);
+      (m.graph.nodes || []).forEach((n) => { if (isMcType(n.type)) st.push(n.type.slice(3)); });
+    }
+    return [...out.values()];
+  }
 
   /* ---------- นิยามสัญญาณของโปรเจกต์: [{ name, params: [{ name, type }] }] ---------- */
   const SIG_KEY = 'soundnode.signals';
@@ -534,7 +571,7 @@
     if (ins && depth < 64) for (const d of ins) {
       const S = state.nodes.get(d.from); if (!S || S._stamp === stamp) continue;
       const sd = DEFS[S.type];
-      if (sd.compute && !sd.create && !sd.exec && !sd.noPull) { S._stamp = stamp; pull(S, depth + 1); evalNode(S, ctx.currentTime); }
+      if (sd.compute && (!sd.create || sd.pullable) && !sd.exec && !sd.noPull) { S._stamp = stamp; pull(S, depth + 1); evalNode(S, ctx.currentTime); }
     }
     applyInputs(n);
   }
@@ -598,9 +635,11 @@
   function serialize(forHistory) {
     // นิยามสัญญาณที่ไฟล์นี้ใช้ แนบไปด้วย → เปิดไฟล์ .json ที่อื่นได้สัญญาณครบ
     const used = [...new Set([...state.nodes.values()].filter(isSigNode).map((n) => n.params.name))].map(sigDef).filter(Boolean);
+    const mcs = forHistory ? [] : macrosUsed(new Set([...state.nodes.values()].map((n) => n.type)));
     return {
       app: 'SoundNode', v: 4, author: 'น้ำ กรวิชญ์', preset: state.preset,
       ...(used.length && !forHistory ? { signals: used.map(normSig) } : {}),
+      ...(mcs.length ? { macros: mcs } : {}),
       vars: state.vars.map((v) => { const o = normVar(v); if (forHistory) delete o.value; return o; }),
       nodes: [...state.nodes.values()].map((n) => ({ id: n.id, type: n.type, x: n.x, y: n.y, title: n.title, params: n.params })),
       conns: state.conns.map((c) => [c.from, c.fp, c.to, c.tp]),
@@ -616,7 +655,8 @@
     clearTimeout(saveT); saveT = 0;
     if (closed) return;
     const data = serialize();
-    if (SH) { if (!SH.player) try { localStorage.setItem(DOC_KEY(DOC_ID), JSON.stringify(data)); } catch (e) {} }
+    if (MACRO) saveMacroGraph(data);                 // แท็บตัวจัดการจุดเชื่อม: กราฟข้างในเก็บในนิยามของโปรเจกต์
+    else if (SH) { if (!SH.player) try { localStorage.setItem(DOC_KEY(DOC_ID), JSON.stringify(data)); } catch (e) {} }
     else {
       try { localStorage.setItem(STORE, JSON.stringify(data)); } catch (e) {}
       if (docs.list[docs.cur]) { docs.list[docs.cur].data = data; persistDocs(); }
@@ -713,7 +753,7 @@
     ftList.innerHTML = '';
     tabs.forEach((d, i) => {
       const on = d.cur;
-      const t = el('div', 'ftab' + (on ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : ''));
+      const t = el('div', 'ftab' + (on ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : d.kind === 'macro' ? ' macro' : ''));
       t.title = (d.live ? '● กำลังทำงานอยู่' : d.loaded ? '● เปิดอยู่ (ปิดเสียง)' : SH ? 'ยังไม่ได้เปิด — คลิกเพื่อเปิดและเริ่มทำงาน' : 'หยุดอยู่ — คลิกเพื่อเปิดและเริ่มทำงาน')
         + ' — ' + d.name + (on ? ' · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ' : '');
       t.innerHTML = '<i class="run"></i><span class="ftn"></span><button class="ftx" title="ปิดแท็บ">×</button>';
@@ -781,6 +821,9 @@
     });
     for (const [name, c] of auto) sigIn.push({ name, params: Array.from({ length: c }, (_, i) => ({ name: 'ค่า ' + (i + 1), type: 'any' })) });
     mergeSigDefs(sigIn);
+    // จุดเชื่อมผสมที่ติดมากับไฟล์/การทดลอง → เพิ่มเข้าโปรเจกต์ (ถ้ายังไม่มี) แล้วลงทะเบียนชนิดโหนด
+    if (Array.isArray(data.macros) && data.macros.length) macroAdd(data.macros);
+    MC.register(macroList());
     const map = {};
     (data.nodes || []).forEach((nd) => {
       const n = addNode(nd.type, nd.x, nd.y, nd.params || nd.p || {}, { title: nd.title, batch: true, id: nd.id });
@@ -1661,15 +1704,19 @@
         [`ทำสำเนา ${k} โหนด`, duplicateSel, false, 'Ctrl+D'],
         ['คัดลอก', copySel, false, 'Ctrl+C'],
         ['จัดมุมมองให้เห็นโหนดที่เลือก', () => fitView(state.sel)],
+        ['◈ รวมเป็นจุดเชื่อมผสม…', collapseSel],
         ['ตัดเส้นทั้งหมดของโหนดที่เลือก', () => { state.conns.filter((c) => state.sel.has(c.from) || state.sel.has(c.to)).forEach((c) => removeConn(c.id, true)); drawWires(); save('ตัดเส้น'); }],
         [`ลบ ${k} โหนด`, () => removeNodes(state.sel), true, 'Delete'],
       ]);
       return;
     }
+    const mcd = DEFS[n.type].mc && !DEFS[n.type].gone ? DEFS[n.type].mc : null;
     actionMenu(cx, cy, n.title, CATS[DEFS[n.type].cat].color, [
+      ...(mcd ? [['◈ เปิดในตัวจัดการจุดเชื่อม', () => openMacro(mcd)]] : []),
       ['ทำสำเนาโหนด', duplicateSel, false, 'Ctrl+D'],
       ['คัดลอก', copySel, false, 'Ctrl+C'],
       ['เปลี่ยนชื่อ', () => renameNode(n)],
+      ...(DEFS[n.type].cat !== 'event' && n.type !== 'mc_in' && n.type !== 'mc_out' ? [['◈ รวมเป็นจุดเชื่อมผสม…', collapseSel]] : []),
       ['ตัดเส้นทั้งหมดของโหนดนี้', () => { state.conns.filter((c) => c.from === id || c.to === id).forEach((c) => removeConn(c.id, true)); drawWires(); save('ตัดเส้น'); }],
       ['ลบโหนด', () => removeNode(id), true, 'Delete'],
     ]);
@@ -1691,6 +1738,13 @@
       const bt = el('button', 'paste'); bt.style.setProperty('--c', '#ececf2');
       bt.append(document.createTextNode(`วาง ${clip.nodes.length} โหนดที่คัดลอกไว้`), el('kbd', '', 'Ctrl+V'));
       bt.addEventListener('click', () => { closeMenu(); paste(pos); });
+      menu.appendChild(bt);
+    }
+    if (!pending && !MACRO) {
+      const bt = el('button', 'paste mcnew'); bt.style.setProperty('--c', CATS.macro.color);
+      bt.append(document.createTextNode('◈ สร้างจุดเชื่อมผสมใหม่…'));
+      bt.title = 'โหนดที่สร้างเองจากกลุ่มโหนด — แก้ไขในแท็บ “ตัวจัดการจุดเชื่อม” (หรือเลือกหลายโหนด → คลิกขวา → รวมเป็นจุดเชื่อมผสม)';
+      bt.addEventListener('click', () => { closeMenu(); newMacro(); });
       menu.appendChild(bt);
     }
     const lib = nodeLibrary({
@@ -1723,6 +1777,9 @@
   try { const t = localStorage.getItem('soundnode.paltab'); if (TOPICS.some((x) => x.id === t)) libTopic = t; } catch (e) {}
   const FUNNEL = '<svg viewBox="0 0 20 20"><path d="M3.5 4.5 H16.5 L11.5 10.5 V15.5 L8.5 14 V10.5 Z"/></svg>';
   const LOUPE = '<svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 L16.5 16.5"/></svg>';
+  // ซ่อนจากคลังโหนด: จุดเข้า/ออก (เฉพาะแท็บจุดเชื่อมผสม) · นิยามที่ถูกลบ · โหนดผสมที่จะซ้อนตัวเอง · โหนดที่มีได้ตัวเดียวแล้วมีอยู่
+  const libHidden = (k, d) => (d.hidden && !(d.hidden === 'macro' && MACRO)) || (MACRO && d.mc && MC.uses(d.mc, MACRO))
+    || (d.unique && [...state.nodes.values()].some((n) => n.type === k));
   function nodeLibrary(opt) {
     const KEY = 'soundnode.lib.' + opt.key;
     let open;
@@ -1735,7 +1792,7 @@
     const input = q('.lsearch input'), groupsEl = q('.lgroups'), fmenu = q('.lfmenu'), chip = q('.lchip'), fbtn = q('.lfilt');
     const typesOf = () => {
       const t = TOPICS.find((x) => x.id === libTopic);
-      return Object.entries(DEFS).filter(([k, d]) => (!t || !t.types || t.types.includes(k)) && (!opt.filter || opt.filter(k, d)));
+      return Object.entries(DEFS).filter(([k, d]) => (!t || !t.types || t.types.includes(k)) && !libHidden(k, d) && (!opt.filter || opt.filter(k, d)));
     };
     const makeItem = (type, d, cat) => {
       let it;
@@ -2768,6 +2825,7 @@ window.addEventListener('load', function () {
 
   /* ================= แผงขวา: คำอธิบายฟิสิกส์ ================= */
   function renderInfo() {
+    if (MACRO) { renderPortPanel(); return; }             // แท็บตัวจัดการจุดเชื่อม: แผงขวา = ตั้งค่าข้อต่อ
     const P = PRESETS.find((p) => p.id === state.preset);
     const info = P ? P.info : INTRO, title = P ? P.title : INTRO.title;
     const idx = P ? PRESETS.indexOf(P) + 1 : 0;
@@ -2889,7 +2947,264 @@ window.addEventListener('load', function () {
 
   window.addEventListener('resize', () => drawWires());
 
+  /* =====================================================================
+   *  จุดเชื่อมผสม (Composite) — สร้างจากโหนดที่เลือก · แก้ในแท็บ “ตัวจัดการจุดเชื่อม” · อัปเดตทุกโหนดที่ใช้นิยามเดียวกัน
+   * ===================================================================== */
+  let macroMeta = null;                                   // นิยามที่แท็บนี้กำลังแก้ (เฉพาะแท็บตัวจัดการจุดเชื่อม)
+  // สร้างโหนดใหม่ตามนิยามล่าสุด (เสียง ช่อง จุดเชื่อม) โดยคงเส้นเดิม — จับคู่พอร์ตด้วย id (เปลี่ยนชื่อ/ลำดับได้ เส้นไม่สลับกัน)
+  function remakeNode(n, maps, oldTitle) {
+    const def = DEFS[n.type]; if (!def) return;
+    const mine = state.conns.filter((c) => c.from === n.id || c.to === n.id);
+    const audioOf = (c, on) => { const A = state.nodes.get(c.from), B = state.nodes.get(c.to); try { const o = A.audio.outputs[portNum(c.fp)], i = B.audio.inputs[portNum(c.tp)]; if (on) o.connect(i); else o.disconnect(i); return true; } catch (e) { return false; } };
+    mine.filter((c) => c.kind === 'a').forEach((c) => audioOf(c, false));
+    try { n.audio.dispose && n.audio.dispose(); } catch (e) {}
+    n.taps.forEach((t) => t.disconnect());
+    const keys = new Set(def.params.map((d) => d.key));
+    def.params.forEach((d) => { if (!(d.key in n.params)) { n.params[d.key] = cloneVal(d.def); n.pe[d.key] = cloneVal(d.def); } });
+    Object.keys(n.params).forEach((k) => { if (!keys.has(k)) { delete n.params[k]; delete n.pe[k]; n.driven.delete(k); } });
+    n.vout = (def.vouts || []).map(() => 0);
+    n.audio = def.create ? def.create(ctx, n.pe, env) : { inputs: [], outputs: [] };
+    n.taps = n.audio.outputs.map((o) => { const an = ctx.createAnalyser(); an.fftSize = 256; o.connect(an); return an; });
+    const remap = (p, side) => {
+      const mp = maps && maps[side] && maps[side][p[0]]; if (!mp) return p;
+      const id = mp[0][portNum(p)], j = id == null ? -1 : mp[1].indexOf(id);
+      return j < 0 ? null : p[0] + j;
+    };
+    const drop = [];
+    mine.forEach((c) => {
+      if (c.from === n.id && /^[vxa]\d/.test(c.fp)) { const np = remap(c.fp, 'out'); if (np == null) drop.push(c); else c.fp = np; }
+      if (c.to === n.id && /^a\d/.test(c.tp)) { const np = remap(c.tp, 'in'); if (np == null) drop.push(c); else c.tp = np; }
+    });
+    drop.forEach((c) => { const i = state.conns.indexOf(c); if (i >= 0) state.conns.splice(i, 1); });
+    state.conns.filter((c) => c.kind === 'a' && (c.from === n.id || c.to === n.id)).forEach((c) => { if (!audioOf(c, true)) { const i = state.conns.indexOf(c); if (i >= 0) state.conns.splice(i, 1); } });
+    if (oldTitle != null && n.title === oldTitle) n.title = def.title;
+    rebuildNode(n);
+  }
+  const mcMaps = (a, b) => (a && b ? { out: { v: [a.outs, b.outs], x: [a.xouts, b.xouts], a: [a.aouts, b.aouts] }, in: { a: [a.ains, b.ains] } } : null);
+  // นิยามในโปรเจกต์เปลี่ยน (จากแท็บอื่น / เปิดไฟล์) → ลงทะเบียนใหม่ แล้วสร้างโหนดผสมที่ได้รับผลกระทบใหม่
+  function onMacros() {
+    if (closed) return;
+    const before = new Map();
+    for (const n of state.nodes.values()) if (isMcType(n.type) && !before.has(n.type)) { const m = MC.meta(n.type.slice(3)); before.set(n.type, { sig: MC.sig(m), title: m ? m.name : null }); }
+    const changed = MC.register(macroList());
+    let k = 0;
+    for (const n of [...state.nodes.values()]) {
+      if (!isMcType(n.type) || !changed.includes(n.type.slice(3))) continue;
+      const b = before.get(n.type) || {};
+      remakeNode(n, mcMaps(b.sig, MC.sig(MC.meta(n.type.slice(3)))), b.title); k++;
+    }
+    if (changed.length && leftLib) leftLib.refresh();
+    if (k) { graphChanged(); drawWires(); save('อัปเดตจุดเชื่อมผสม'); }
+    if (MACRO) {                                          // ชื่อ/คำอธิบายถูกเปลี่ยนจากที่อื่น (เช่น เปลี่ยนชื่อแท็บ)
+      const m = macroGet(MACRO);
+      if (!m) { log('จุดเชื่อมผสมนี้ถูกลบออกจากโปรเจกต์แล้ว', 'warn'); return; }
+      if (macroMeta && (m.name !== macroMeta.name || m.cat !== macroMeta.cat || m.desc !== macroMeta.desc)) { Object.assign(macroMeta, { name: m.name, cat: m.cat, desc: m.desc }); MC.editorDefs(macroMeta); renderInfo(); }
+    }
+  }
+  window.SN_onMacros = onMacros;
+  function saveMacroGraph(data) {
+    if (!macroMeta) return;
+    macroMeta.graph = { vars: data.vars || [], nodes: data.nodes || [], conns: data.conns || [] };
+    macroPut(JSON.parse(JSON.stringify(macroMeta)), true);
+  }
+  const nextMacroName = () => { const L = macroList(); let i = L.length + 1; while (L.some((m) => m.name === 'จุดเชื่อมผสม ' + i)) i++; return 'จุดเชื่อมผสม ' + i; };
+  function openMacro(uid) {
+    if (SH && SH.openMacro) { flushPendingSave(); SH.openMacro(uid); return; }
+    toast('เปิดตัวจัดการจุดเชื่อมได้เมื่อเปิดผ่านแอปหลัก (มีแถบแท็บ)');
+  }
+  function newMacro() {
+    const name = (prompt('ชื่อจุดเชื่อมผสมใหม่', nextMacroName()) || '').trim(); if (!name) return;
+    const m = MC.blank(name);
+    macroPut(m, true); MC.register(macroList()); if (leftLib) leftLib.refresh();
+    log(`สร้างจุดเชื่อมผสม “${name}” แล้ว`, 'sys');
+    openMacro(m.uid);
+  }
+  /* รวมโหนดที่เลือกเป็นจุดเชื่อมผสม: เส้นที่ข้ามขอบกลุ่มกลายเป็นข้อต่อ (จุดเข้า ▶ · จุดออก ▶ · ข้อต่อ ◆ · เสียง ●) */
+  function collapseSel() {
+    const ids = new Set([...state.sel].filter((id) => state.nodes.has(id))); if (!ids.size) return;
+    const nodes = [...ids].map((id) => state.nodes.get(id));
+    const bad = nodes.find((n) => DEFS[n.type].cat === 'event' || n.type === 'mc_in' || n.type === 'mc_out' || DEFS[n.type].cat === 'note' && false);
+    if (bad) { toast(`รวม “${bad.title}” ไม่ได้ — โหนดอีเวนต์ต้องอยู่ในกราฟหลัก (ต่อเส้นขาวเข้าโหนดผสมแทน)`); return; }
+    const inside = (id) => ids.has(id), SELF = '\u0000';
+    const cin = state.conns.filter((c) => !inside(c.from) && inside(c.to));
+    const cout = state.conns.filter((c) => inside(c.from) && !inside(c.to));
+    const group = (list, key) => { const g = new Map(); list.forEach((c) => { const k = key(c); if (!g.has(k)) g.set(k, []); g.get(k).push(c); }); return [...g.values()]; };
+    const xinT = group(cin.filter((c) => c.kind === 'x'), (c) => c.to + '|' + c.tp);
+    if (xinT.length > 1) { toast('มีเส้นดำเนินการ ▶ เข้ากลุ่มนี้หลายจุด — เลือกให้มีจุดเริ่มเดียว แล้วลองใหม่'); return; }
+    const name = (prompt('ชื่อจุดเชื่อมผสมใหม่ (รวม ' + ids.size + ' โหนด)', nextMacroName()) || '').trim(); if (!name) return;
+    const rid = MC.rid, m = MC.norm({ name, xin: false });
+    const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys), x1 = Math.max(...xs), y1 = Math.max(...ys);
+    const inner = { vars: [], nodes: [], conns: [] }, outer = [];
+    nodes.forEach((n) => inner.nodes.push({ id: n.id, type: n.type, x: n.x - x0 + 300, y: n.y - y0 + 60, ...(n.title !== DEFS[n.type].title ? { title: n.title } : {}), params: cloneVal(n.params) }));
+    state.conns.filter((c) => inside(c.from) && inside(c.to)).forEach((c) => inner.conns.push([c.from, c.fp, c.to, c.tp]));
+    if (xinT.length) { m.xin = true; inner.conns.push(['min', 'x0', xinT[0][0].to, xinT[0][0].tp]); xinT[0].forEach((c) => outer.push([c.from, c.fp, SELF, 'xi'])); }
+    const xo = group(cout.filter((c) => c.kind === 'x'), (c) => c.from + '|' + c.fp);
+    xo.forEach((g, k) => { const id = rid(), S = state.nodes.get(g[0].from); m.xouts.push({ id, name: xoutsOf(S)[portNum(g[0].fp)] || '' }); inner.conns.push([g[0].from, g[0].fp, 'mout' + k, 'xi']); g.forEach((c) => outer.push([SELF, 'x' + k, c.to, c.tp])); });
+    group(cin.filter((c) => c.kind === 'v'), (c) => c.from + '|' + c.fp).forEach((g, i) => {
+      const id = rid(), S = state.nodes.get(g[0].from), B = state.nodes.get(g[0].to), pd = paramDef(B, g[0].tp.slice(2));
+      m.ins.push({ id, name: (pd && pd.label) || voutsOf(S)[portNum(g[0].fp)] || 'ค่า', type: window.SN_sigType(outType(S, portNum(g[0].fp))) });
+      g.forEach((c) => { inner.conns.push(['min', 'v' + i, c.to, c.tp]); outer.push([c.from, c.fp, SELF, 'p:i_' + id]); });
+    });
+    const vo = group(cout.filter((c) => c.kind === 'v'), (c) => c.from + '|' + c.fp);
+    vo.forEach((g) => { const id = rid(), S = state.nodes.get(g[0].from); m.outs.push({ id, name: voutsOf(S)[portNum(g[0].fp)] || 'ค่า', type: window.SN_sigType(outType(S, portNum(g[0].fp))) }); });
+    group(cin.filter((c) => c.kind === 'a'), (c) => c.from + '|' + c.fp).forEach((g, i) => {
+      m.ains.push({ id: rid(), name: 'เสียงเข้า' + (i ? ' ' + (i + 1) : '') });
+      g.forEach((c) => { inner.conns.push(['min', 'a' + i, c.to, c.tp]); outer.push([c.from, c.fp, SELF, 'a' + i]); });
+    });
+    const ao = group(cout.filter((c) => c.kind === 'a'), (c) => c.from + '|' + c.fp);
+    ao.forEach((g, j) => { m.aouts.push({ id: rid(), name: 'เสียงออก' + (j ? ' ' + (j + 1) : '') }); });
+    const nOut = Math.max(xo.length, vo.length || ao.length ? 1 : 0), ox = x1 - x0 + 300 + 300;
+    inner.nodes.push({ id: 'min', type: 'mc_in', x: 40, y: 60 + (y1 - y0) / 2, params: {} });
+    for (let k = 0; k < nOut; k++) inner.nodes.push({ id: 'mout' + k, type: 'mc_out', x: ox, y: 60 + k * 170, params: m.xouts.length > 1 ? { which: m.xouts[k].id } : {} });
+    vo.forEach((g, j) => { for (let k = 0; k < nOut; k++) inner.conns.push([g[0].from, g[0].fp, 'mout' + k, 'p:o_' + m.outs[j].id]); g.forEach((c) => outer.push([SELF, 'v' + j, c.to, c.tp])); });
+    ao.forEach((g, j) => { inner.conns.push([g[0].from, g[0].fp, 'mout0', 'a' + j]); g.forEach((c) => outer.push([SELF, 'a' + j, c.to, c.tp])); });
+    m.graph = inner;
+    macroPut(m, true); MC.register(macroList()); if (leftLib) leftLib.refresh();
+    // แทนกลุ่มเดิมด้วยโหนดผสมหนึ่งโหนด ตรงกลางกลุ่ม แล้วต่อเส้นภายนอกกลับ
+    ids.forEach((id) => removeNode(id, true));
+    const host = addNode(MC.typeOf(m.uid), (x0 + x1) / 2, (y0 + y1) / 2, {}, { batch: true });
+    if (!host) { toast('สร้างโหนดผสมไม่สำเร็จ'); return; }
+    outer.forEach(([a, ap, b, bp]) => connect(a === SELF ? host.id : a, ap, b === SELF ? host.id : b, bp, true, true));
+    graphChanged(); selectOnly(host.id); drawWires(); updateSelInfo();
+    save(`รวม ${ids.size} โหนดเป็นจุดเชื่อมผสม “${name}”`);
+    toast(`สร้างจุดเชื่อมผสม “${name}” แล้ว — คลิกขวาที่โหนด → เปิดในตัวจัดการจุดเชื่อม เพื่อแก้ไขข้อต่อ`);
+    log(`รวม ${ids.size} โหนดเป็นจุดเชื่อมผสม “${name}” (${m.ins.length} อินพุต · ${m.outs.length} เอาต์พุต · ▶ ${m.xin ? 'เข้า 1' : 'ไม่มีจุดเข้า'} / ออก ${m.xouts.length})`, 'sys');
+  }
+
+  /* ---------- แผง “ตัวจัดการจุดเชื่อม” (แผงขวาของแท็บจุดเชื่อมผสม) ---------- */
+  function setMeta(fn, label, keepPanel) {
+    const a = MC.sig(macroMeta), m = JSON.parse(JSON.stringify(macroMeta)); fn(m);
+    macroMeta = MC.norm({ ...m, uid: macroMeta.uid, graph: macroMeta.graph });
+    MC.editorDefs(macroMeta);
+    const b = MC.sig(macroMeta);
+    for (const n of [...state.nodes.values()]) {
+      if (n.type === 'mc_in') remakeNode(n, { out: { v: [a.ins, b.ins], a: [a.ains, b.ains] } });
+      else if (n.type === 'mc_out') remakeNode(n, { in: { a: [a.aouts, b.aouts] } });
+    }
+    ensureMacroIO();
+    graphChanged(); drawWires(); save(label);
+    if (keepPanel) paintPreview(); else renderInfo();
+  }
+  function ensureMacroIO() {
+    if (!MACRO || !macroMeta) return;
+    const has = (t) => [...state.nodes.values()].some((n) => n.type === t);
+    if (!has('mc_in')) addNode('mc_in', 40, 80, {}, { batch: true, id: 'min' });
+    if (!has('mc_out') && (macroMeta.xouts.length || macroMeta.outs.length || macroMeta.aouts.length)) {
+      const xs = [...state.nodes.values()].map((n) => n.x);
+      addNode('mc_out', Math.max(520, ...xs) + 60, 80, {}, { batch: true });
+    }
+  }
+  let paintPreview = () => {};
+  function renderPortPanel() {
+    const m = macroMeta, box = $('#info'); if (!m || !box) return;
+    const TOPTS = MC.TYPES.map(([t, nm]) => `<option value="${t}">${esc(nm)}</option>`).join('');
+    const cats = [...new Set(macroList().map((x) => x.cat).filter(Boolean))];
+    box.innerHTML = `<div class="mcp">
+      <div class="mchead"><span class="mcic">${CATS.macro.icon}</span><div class="mchf">
+        <input class="mcname" spellcheck="false" maxlength="60" title="ชื่อจุดเชื่อมผสม (ชื่อโหนดในคลัง)">
+        <input class="mccat" spellcheck="false" maxlength="40" list="mccats" placeholder="${MC.UNCAT}" title="หมวดหมู่ย่อยในคลังโหนด › จุดเชื่อมผสม"><datalist id="mccats">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+        <textarea class="mcdesc" rows="2" spellcheck="false" maxlength="400" placeholder="✎ คำอธิบาย (แสดงในคลังโหนดและการ์ด ?)"></textarea></div></div>
+      <div class="mcprev"></div>
+      <section class="mcs"><h4>เส้นดำเนินการ ▶</h4>
+        <label class="mcchk"><input type="checkbox" class="mcxin"> มีจุดเข้า ▶ (เริ่มทำงานเมื่อเส้นขาวมาถึง)</label>
+        <div class="mclist" data-k="xouts"></div><button class="mcadd" data-k="xouts">＋ เพิ่มจุดออก ▶</button></section>
+      <section class="mcs"><h4>ข้อต่ออินพุต ◆ <span class="mccnt">${m.ins.length}</span></h4><div class="mclist" data-k="ins"></div><button class="mcadd" data-k="ins">＋ เพิ่มข้อต่ออินพุต</button></section>
+      <section class="mcs"><h4>ข้อต่อเอาต์พุต ◆ <span class="mccnt">${m.outs.length}</span></h4><div class="mclist" data-k="outs"></div><button class="mcadd" data-k="outs">＋ เพิ่มข้อต่อเอาต์พุต</button></section>
+      <section class="mcs"><h4>สัญญาณเสียง ●</h4><div class="mcsub">เสียงเข้า</div><div class="mclist" data-k="ains"></div><button class="mcadd" data-k="ains">＋ เพิ่มเสียงเข้า</button>
+        <div class="mcsub">เสียงออก</div><div class="mclist" data-k="aouts"></div><button class="mcadd" data-k="aouts">＋ เพิ่มเสียงออก</button></section>
+      <div class="mchelp">แก้กราฟข้างในบนพื้นที่ซ้าย: ค่าอินพุตออกมาจากโหนด <b>จุดเข้า</b> · ต่อค่าที่ต้องการส่งออกเข้าโหนด <b>จุดออก</b> · กด <b>▶ ทดลองยิงจุดเข้า</b> เพื่อทดสอบ (ใช้ค่าเริ่มต้น) — ทุกโหนดผสมชื่อนี้ในทุกไฟล์อัปเดตตามทันที</div>
+      <button class="mcdel">ลบจุดเชื่อมผสมนี้ออกจากโปรเจกต์</button>
+    </div>`;
+    const q = (s) => box.querySelector(s);
+    const nm = q('.mcname'), ct = q('.mccat'), ds = q('.mcdesc');
+    nm.value = m.name; ct.value = m.cat; ds.value = m.desc;
+    [nm, ct, ds].forEach((x) => { x.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && x !== ds) x.blur(); }); });
+    nm.addEventListener('change', () => { const v = nm.value.trim(); if (!v) { nm.value = macroMeta.name; return; } setMeta((o) => { o.name = v; }, 'เปลี่ยนชื่อจุดเชื่อมผสม', true); $('#wm span').textContent = 'ตัวจัดการจุดเชื่อม · ' + v; });
+    ct.addEventListener('change', () => setMeta((o) => { o.cat = ct.value.trim(); }, 'เปลี่ยนหมวดหมู่', true));
+    ds.addEventListener('change', () => setMeta((o) => { o.desc = ds.value.trim(); }, 'แก้คำอธิบาย', true));
+    const xin = q('.mcxin'); xin.checked = m.xin;
+    xin.addEventListener('change', () => setMeta((o) => { o.xin = xin.checked; }, xin.checked ? 'เพิ่มจุดเข้า ▶' : 'ลบจุดเข้า ▶'));
+    // “มาจาก / ไปที่”: ข้อต่อนี้ต่อกับโหนดไหนในกราฟข้างใน
+    const wiredTo = (k, i, id) => {
+      const MIN = [...state.nodes.values()].find((n) => n.type === 'mc_in');
+      const list = k === 'ins' ? state.conns.filter((c) => MIN && c.from === MIN.id && c.fp === 'v' + i).map((c) => { const B = state.nodes.get(c.to), pd = B && paramDef(B, c.tp.slice(2)); return B ? `${B.title} · ${pd ? pd.label : c.tp}` : ''; })
+        : k === 'outs' ? state.conns.filter((c) => c.tp === 'p:o_' + id && (state.nodes.get(c.to) || {}).type === 'mc_out').map((c) => { const A = state.nodes.get(c.from); return A ? `${A.title} · ${voutsOf(A)[portNum(c.fp)] || ''}` : ''; }) : [];
+      return list.filter(Boolean);
+    };
+    ['xouts', 'ins', 'outs', 'ains', 'aouts'].forEach((k) => {
+      const L = q(`.mclist[data-k="${k}"]`);
+      m[k].forEach((p, i) => {
+        const r = el('div', 'mcrow' + (k === 'ins' || k === 'outs' ? ' typed' : ''));
+        r.innerHTML = `<span class="mcpi ${k}">${k === 'xouts' ? '▶' : k === 'ains' || k === 'aouts' ? '●' : '◆'}</span><input class="mcpn" spellcheck="false" maxlength="40">`
+          + (k === 'ins' || k === 'outs' ? `<select class="dd mcpt">${TOPTS}</select>` : '')
+          + (k === 'ins' ? `<button class="mcb up" title="เลื่อนขึ้น">▲</button><button class="mcb dn" title="เลื่อนลง">▼</button>` : '')
+          + `<button class="mcb x" title="ลบข้อต่อนี้">×</button>`;
+        const pn = r.querySelector('.mcpn'); pn.value = p.name; pn.placeholder = k === 'xouts' ? (m.xouts.length > 1 ? 'จุดออก ' + (i + 1) : '(ไม่มีชื่อ)') : 'ชื่อข้อต่อ';
+        pn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') pn.blur(); });
+        pn.addEventListener('change', () => setMeta((o) => { o[k][i].name = pn.value.trim(); }, 'เปลี่ยนชื่อข้อต่อ', true));
+        const pt = r.querySelector('.mcpt');
+        if (pt) { pt.value = p.type; pt.addEventListener('change', () => setMeta((o) => { o[k][i].type = pt.value; if (k === 'ins') delete o[k][i].def; }, 'เปลี่ยนประเภทข้อต่อ')); }
+        const mv = (d) => setMeta((o) => { const a = o[k], j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; }, 'เรียงข้อต่อใหม่');
+        const up = r.querySelector('.up'), dn = r.querySelector('.dn');
+        if (up) { up.disabled = i === 0; up.addEventListener('click', () => mv(-1)); }
+        if (dn) { dn.disabled = i === m[k].length - 1; dn.addEventListener('click', () => mv(1)); }
+        r.querySelector('.x').addEventListener('click', () => setMeta((o) => { o[k].splice(i, 1); }, 'ลบข้อต่อ'));
+        L.appendChild(r);
+        if (k === 'ins' || k === 'outs') {               // รายละเอียด: มาจาก · ค่าเริ่มต้น · คำแนะนำกรอบพารามิเตอร์
+          const dt = el('div', 'mcdet'), w = wiredTo(k, i, p.id);
+          dt.innerHTML = `<div><span>${k === 'ins' ? 'ไปที่' : 'มาจาก'}</span><em>${w.length ? w.map(esc).join('<br>') : '— ยังไม่ได้ต่อในกราฟข้างใน —'}</em></div>`
+            + (k === 'ins' && !MC.kindOfT(p.type).match(/wire/) ? `<div><span>ค่าเริ่มต้น</span><input class="mcdef" spellcheck="false"></div><div><span>คำแนะนำกรอบพารามิเตอร์</span><input class="mchint" spellcheck="false" maxlength="80" placeholder="แสดงเมื่อชี้ที่ช่อง"></div>` : '');
+          const df = dt.querySelector('.mcdef'), hn = dt.querySelector('.mchint');
+          if (df) {
+            df.value = p.def == null ? '' : typeof p.def === 'boolean' ? (p.def ? 'จริง' : 'เท็จ') : p.def;
+            df.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') df.blur(); });
+            df.addEventListener('change', () => setMeta((o) => { const v = df.value.trim(); o.ins[i].def = v === '' ? undefined : p.type === 'bool' ? /^(1|true|จริง|yes|ใช่)$/i.test(v) : p.type === 'num' || p.type === 'int' ? toType(v, p.type) : v; }, 'ตั้งค่าเริ่มต้นของข้อต่อ', true));
+          }
+          if (hn) { hn.value = p.hint || ''; hn.addEventListener('keydown', (e) => e.stopPropagation()); hn.addEventListener('change', () => setMeta((o) => { o.ins[i].hint = hn.value.trim(); }, 'แก้คำแนะนำของข้อต่อ', true)); }
+          L.appendChild(dt);
+        }
+      });
+      if (!m[k].length) L.appendChild(el('div', 'mcempty', k === 'xouts' ? 'ไม่มีจุดออก ▶ (โหนดผสมจะไม่ส่งงานต่อ)' : '— ไม่มี —'));
+    });
+    box.querySelectorAll('.mcadd').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.k;
+      setMeta((o) => {
+        const id = MC.rid();
+        if (k === 'ins') o.ins.push({ id, name: 'ค่า ' + (o.ins.length + 1), type: 'num' });
+        else if (k === 'outs') o.outs.push({ id, name: 'ผลลัพธ์ ' + (o.outs.length + 1), type: 'num' });
+        else if (k === 'xouts') o.xouts.push({ id, name: o.xouts.length ? 'จุดออก ' + (o.xouts.length + 1) : '' });
+        else o[k].push({ id, name: (k === 'ains' ? 'เสียงเข้า ' : 'เสียงออก ') + (o[k].length + 1) });
+      }, 'เพิ่มข้อต่อ');
+    }));
+    q('.mcdel').addEventListener('click', () => {
+      if (!confirm(`ลบจุดเชื่อมผสม “${m.name}” ออกจากโปรเจกต์?\nโหนดผสมชื่อนี้ในทุกไฟล์จะหยุดทำงาน (แสดงเป็น “ถูกลบแล้ว”)`)) return;
+      if (SH && SH.removeMacro) SH.removeMacro(m.uid);
+    });
+    // ตัวอย่างหน้าตาโหนดผสม (อัปเดตทันทีที่แก้ข้อต่อ)
+    paintPreview = () => {
+      const M2 = macroMeta, pv = q('.mcprev'); if (!pv) return;
+      const tc = (t) => typeColor(t);
+      const L = [], R = [];
+      if (M2.xin) L.push('<span class="xp"></span>');
+      M2.xouts.forEach((x, i) => R.push(`${esc(x.name || (M2.xouts.length > 1 ? 'จุดออก ' + (i + 1) : ''))}<span class="xp"></span>`));
+      M2.ains.forEach((p) => L.push(`<span class="ap"></span>${esc(p.name)}`));
+      M2.aouts.forEach((p) => R.push(`${esc(p.name)}<span class="ap"></span>`));
+      M2.ins.forEach((p) => L.push(`<span class="vp" style="--pc:${tc(p.type)}"></span>${esc(p.name)}`));
+      M2.outs.forEach((p) => R.push(`${esc(p.name)}<span class="vp" style="--pc:${tc(p.type)}"></span>`));
+      const rows = Array.from({ length: Math.max(L.length, R.length, 1) }, (_, i) => `<div class="pr"><span>${L[i] || ''}</span><span>${R[i] || ''}</span></div>`).join('');
+      pv.innerHTML = `<div class="pnode"><div class="ph">${CATS.macro.icon}<b>${esc(M2.name)}</b></div>${rows}</div><div class="pcap">${esc(M2.cat || MC.UNCAT)} · ${M2.ins.length} อินพุต · ${M2.outs.length} เอาต์พุต</div>`;
+    };
+    paintPreview();
+  }
+
   /* ================= เริ่มต้น ================= */
+  MC.register(macroList());
+  if (MACRO) {
+    macroMeta = MC.norm(macroGet(MACRO) || MC.blank());
+    MC.editorDefs(macroMeta);
+    const wm = $('#wm b'), ws = $('#wm span'); if (wm) wm.textContent = 'จุดเชื่อมผสม'; if (ws) ws.textContent = 'ตัวจัดการจุดเชื่อม · ' + macroMeta.name;
+  }
   buildLeft();
   applyView();
   try { setFlow(localStorage.getItem('soundnode.flow') !== '0'); } catch (e) { setFlow(true); }
@@ -2897,7 +3212,11 @@ window.addEventListener('load', function () {
   if (SH) {                                    // ไฟล์ของกรอบนี้ (ตัวจัดการแท็บเก็บรายการแท็บไว้)
     let d = null;
     try { d = SH.load ? SH.load(DOC_ID) : JSON.parse(localStorage.getItem(DOC_KEY(DOC_ID)) || 'null'); } catch (e) {}
-    if (d && Array.isArray(d.nodes)) {
+    if (MACRO) {                               // แท็บตัวจัดการจุดเชื่อม: กราฟข้างในของจุดเชื่อมผสม
+      state.preset = null;
+      loadGraph(d && Array.isArray(d.nodes) ? d : { nodes: [], conns: [] }, { label: 'เปิดจุดเชื่อมผสม “' + docName() + '”' });
+      ensureMacroIO(); drawWires();
+    } else if (d && Array.isArray(d.nodes)) {
       state.preset = PRESETS.some((p) => p.id === d.preset) ? d.preset : null;
       loadGraph(d, { label: 'เปิด “' + docName() + '”' });
     } else { state.preset = PRESETS[0].id; loadGraph(PRESETS[0], { label: 'เริ่มต้น' }); SH.rename(DOC_ID, curTitle(), false); }
@@ -2945,7 +3264,7 @@ window.addEventListener('load', function () {
   let uiScr = null;
   function uiRefresh() {
     if (uiWin.hidden || !window.SN_UI) return;
-    if (!uiScr) uiScr = window.SN_UI.screen(uiWin.querySelector('.uiwb'), { onPress: (i, s) => { if (SH && SH.uiPress) SH.uiPress(i, s); } });
+    if (!uiScr) uiScr = window.SN_UI.screen(uiWin.querySelector('.uiwb'), { onPress: (i, s) => { if (SH && SH.uiPress) SH.uiPress(i, s); }, onInput: (i, s, v, f) => { if (SH && SH.uiInput) SH.uiInput(i, s, v, f); } });
     const d = SH && SH.uiDoc ? SH.uiDoc() : null, rt = d && SH.uiRt();
     uiScr.update(d, rt);
     const L = d && rt && d.layouts.find((x) => x.idx === rt.layout);
@@ -2978,9 +3297,10 @@ window.addEventListener('load', function () {
   try { if (localStorage.getItem('soundnode.uiwin') === '1') showUiWin(true); } catch (e) {}
 
   window.SoundNode = {
-    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, setFlow, undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
+    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
     docId: DOC_ID, serialize: () => serialize(),
-    keyEvent: (type, k) => { if (!closed) env.emit(type, k); },   // แอปที่ส่งออก: ส่งแป้นพิมพ์จากหน้าหลักเข้ากราฟ onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },
+    keyEvent: (type, k) => { if (!closed) env.emit(type, k); },   // แอปที่ส่งออก: ส่งแป้นพิมพ์จากหน้าหลักเข้ากราฟ
+    onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },
     isDirty: () => !!cleanSnap && snapNow() !== cleanSnap,
     wake: () => requestAnimationFrame(() => drawWires()),
     // ปิดแท็บ: หยุดทุกอย่างและคืนทรัพยากรเสียง (ไมโครโฟน ฯลฯ)

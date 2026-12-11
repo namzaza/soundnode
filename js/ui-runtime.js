@@ -20,7 +20,14 @@
     bar: { name: 'แถบความคืบหน้า', icon: '▬', w: 420, h: 22, def: { value: 60, max: 100, fill: '#8FD14F', bg: '#000000', bgA: 55, radius: 11, showText: true, size: 13, color: '#FFFFFF', alpha: 100 } },
     icon: { name: 'ไอคอน / รูปภาพ', icon: '♪', w: 110, h: 110, def: { text: '♪', src: '', size: 56, color: '#FFFFFF', alpha: 100, bg: '#000000', bgA: 0, radius: 55, outline: false, oc: '#FFFFFF', oa: 30 } },
     panel: { name: 'แผงพื้นหลัง', icon: '▢', w: 520, h: 300, def: { bg: '#000000', bgA: 45, radius: 14, outline: true, oc: '#FFFFFF', oa: 12 } },
+    // องค์ประกอบรับค่า: ผู้ใช้ลาก/กดบนจอ → โหนด “เมื่อค่าบนจอ UI เปลี่ยน” · อ่านค่าตลอดเวลาด้วยโหนด “รับค่าจากจอ UI”
+    slider: { name: 'แถบเลื่อน', icon: '⊶', w: 460, h: 64, def: { text: 'ความถี่', value: 440, min: 100, max: 1000, step: 1, unit: 'Hz', fill: '#7CC4FF', bg: '#000000', bgA: 45, knob: '#FFFFFF', size: 15, color: '#FFFFFF', alpha: 100, showText: true, radius: 12, dec: 0 } },
+    toggle: { name: 'สวิตช์เปิด–ปิด', icon: '⏻', w: 260, h: 60, def: { text: 'เปิดเสียง', value: 0, on: '#8FD14F', off: '#3A3A44', size: 16, color: '#FFFFFF', alpha: 100, bg: '#000000', bgA: 35, radius: 30, key: '' } },
   };
+  const INPUT = { slider: true, toggle: true };
+  const snapV = (c, v) => { const st = +c.step > 0 ? +c.step : 0, lo = +c.min || 0, hi = +c.max; v = clamp(+v || 0, Math.min(lo, hi), Math.max(lo, hi)); return st ? +(Math.round((v - lo) / st) * st + lo).toFixed(6) : v; };
+  // ค่าปัจจุบันของชิ้น (ค่าขณะทำงานก่อน ไม่มีจึงใช้ค่าที่ออกแบบไว้)
+  const valueOf = (c, rt) => { const v = rt && rt.val[c.idx] != null ? rt.val[c.idx] : c.value; return c.kind === 'toggle' ? (+v ? 1 : 0) : c.kind === 'slider' ? snapV(c, v) : +v || 0; };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const rgba = (hex, a) => { const h = String(hex || '#000000').replace('#', '').padEnd(6, '0'); const n = parseInt(h.slice(0, 6), 16) || 0; return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${clamp(+a, 0, 100) / 100})`; };
@@ -79,6 +86,7 @@
   function choices(d, what) {
     if (!d) return [];
     if (what === 'layout') return d.layouts.map((L) => [L.idx, `▣ ${L.name}${L.idx === d.cur ? ' (เริ่มต้น)' : ''}`]);
+    if (what === 'input') return all(d).filter((c) => INPUT[c.kind]).map((c) => { const f = find(d, c.idx); return [c.idx, `${KINDS[c.kind].icon} ${c.name} · ${f.set.name}`]; });
     const out = [];
     if (what !== 'lib') d.layouts.forEach((L) => {
       if (what === 'any') out.push([L.idx, `▣ ${L.name} (เลย์เอาต์)`]);
@@ -146,6 +154,19 @@
       if (c.src) { const im = document.createElement('img'); im.src = c.src; im.alt = c.name; im.draggable = false; elm.appendChild(im); }
       else { const sp = document.createElement('span'); sp.className = 'tx'; sp.textContent = c._txt ?? c.text; elm.appendChild(sp); }
       elm.style.justifyContent = 'center'; elm.style.alignItems = 'center';
+    } else if (K === 'slider') {
+      const lo = +c.min || 0, hi = +c.max, v = snapV(c, c._val ?? c.value), pct = hi !== lo ? ((v - lo) / (hi - lo)) * 100 : 0;
+      const vt = Number(v).toFixed(clamp(+c.dec || 0, 0, 6));
+      s.flexDirection = 'column'; s.justifyContent = 'center'; s.alignItems = 'stretch'; s.gap = '6px';
+      elm.innerHTML = `<div class="slh"><span class="tx"></span>${c.showText ? `<b class="slv"></b>` : ''}</div><div class="sltr" style="background:${rgba('#FFFFFF', 18)}"><i class="slf" style="width:${pct}%;background:${c.fill}"></i><i class="slk" style="left:${pct}%;background:${c.knob}"></i></div>`;
+      elm.querySelector('.tx').textContent = c._txt ?? c.text ?? '';
+      const vb = elm.querySelector('.slv'); if (vb) vb.textContent = vt + (c.unit ? ' ' + c.unit : '');
+    } else if (K === 'toggle') {
+      const on = +(c._val ?? c.value) ? 1 : 0;
+      s.justifyContent = 'space-between'; s.alignItems = 'center'; s.gap = '10px';
+      elm.innerHTML = `<span class="tx"></span><i class="tgsw${on ? ' on' : ''}" style="background:${on ? c.on : c.off}"><i></i></i>`;
+      elm.querySelector('.tx').textContent = c._txt ?? c.text ?? '';
+      if (c.key) { const k = document.createElement('kbd'); k.textContent = c.key; elm.appendChild(k); }
     } else if (K !== 'panel') {
       const sp = document.createElement('span'); sp.className = 'tx'; sp.textContent = c._txt ?? c.text ?? '';
       if (c.auto) { const len = Math.max(1, String(sp.textContent).length); s.fontSize = clamp(Math.min(c.h * 0.6, (c.w / len) * 1.7), 8, c.size || 40) + 'px'; }
@@ -167,7 +188,9 @@
       stage.style.transform = `translate(${(r.width - W * k) / 2}px, ${(r.height - H * k) / 2}px) scale(${k})`;
     };
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null; if (ro) ro.observe(host);
+    let drag = null, pend = false;                  // กำลังลากแถบเลื่อน → เลื่อนการวาดใหม่ไว้จนปล่อย (ไม่ให้หลุดการลาก)
     function update(d, r) {
+      if (drag) { doc = d; rt = r; pend = true; return; }
       doc = d; rt = r; if (!doc || !rt) { stage.innerHTML = '<div class="uinone">ยังไม่มีไฟล์ “การจัดการ กลุ่มควบคุม UI” — กด + ที่แถบแท็บด้านบน</div>'; return; }
       [W, H] = ASPECTS[doc.aspect] || ASPECTS['16:9'];
       stage.style.background = sceneCss(doc.bg);
@@ -180,6 +203,18 @@
         Object.assign(e.style, { left: b.l + 'px', top: b.t + 'px', width: b.w + 'px', height: b.h + 'px' });
         if (!opt.plain) e.title = `${c.name} · ดัชนี ${c.idx}`;   // แอปที่ส่งออก: ไม่โชว์ชื่อ/ดัชนี
         if (c.kind === 'button') e.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); ev.preventDefault(); flash(c.idx); opt.onPress && opt.onPress(c.idx, set.idx); });
+        if (c.kind === 'toggle') { e.classList.add('press'); e.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); ev.preventDefault(); const v = valueOf(c, rt) ? 0 : 1; rt.val[c.idx] = v; paint(e, { ...cc, _val: v }, 'press'); opt.onInput && opt.onInput(c.idx, set.idx, v, true); }); }
+        if (c.kind === 'slider') {
+          e.classList.add('drag');
+          const at = (ev) => { const tr = e.querySelector('.sltr').getBoundingClientRect(); return snapV(c, (+c.min || 0) + clamp((ev.clientX - tr.left) / (tr.width || 1), 0, 1) * ((+c.max) - (+c.min || 0))); };
+          const set1 = (v, fin) => { if (rt.val[c.idx] === v && !fin) return; rt.val[c.idx] = v; paint(e, { ...cc, _txt: rt.txt[c.idx], _val: v }, 'drag'); opt.onInput && opt.onInput(c.idx, set.idx, v, fin); };
+          e.addEventListener('pointerdown', (ev) => {
+            ev.stopPropagation(); ev.preventDefault(); e.setPointerCapture(ev.pointerId); drag = c.idx; set1(at(ev), false);
+            const mv = (e2) => set1(at(e2), false);
+            const up = (e2) => { e.removeEventListener('pointermove', mv); e.removeEventListener('pointerup', up); e.removeEventListener('pointercancel', up); drag = null; set1(at(e2), true); if (pend) { pend = false; update(doc, rt); } };
+            e.addEventListener('pointermove', mv); e.addEventListener('pointerup', up); e.addEventListener('pointercancel', up);
+          });
+        }
         e.dataset.idx = c.idx;
         stage.appendChild(e);
       });
@@ -207,5 +242,5 @@
     });
   }
 
-  window.SN_UI = { IDX0, ASPECTS, ANCHORS, STATES, STATE_SHORT, KINDS, SCENES, clamp, clone, rgba, makeCtrl, blankDoc, normDoc, all, find, choices, initRt, syncRt, liveList, sceneCss, boxOf, paint, screen, newFileMenu };
+  window.SN_UI = { IDX0, ASPECTS, ANCHORS, STATES, STATE_SHORT, KINDS, INPUT, valueOf, snapV, SCENES, clamp, clone, rgba, makeCtrl, blankDoc, normDoc, all, find, choices, initRt, syncRt, liveList, sceneCss, boxOf, paint, screen, newFileMenu };
 })();

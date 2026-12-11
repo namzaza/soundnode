@@ -19,14 +19,17 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
     del(k) { try { localStorage.removeItem(k); } catch (e) {} },
   };
-  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map(), signals: [] };
+  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map(), signals: [], macros: [] };
 
   /* ---------- โหลดแท็บที่เปิดค้างไว้ (ย้ายข้อมูลจากรุ่นก่อนให้อัตโนมัติ) ---------- */
   const saved = ls.get(TABS_KEY);
   if (saved && Array.isArray(saved.list) && saved.list.length) {
-    S.list = saved.list.map((d) => ({ id: d.id, kind: d.kind === 'ui' ? 'ui' : 'graph', name: d.name || 'ไฟล์', named: !!d.named }));
+    S.list = saved.list.map((d) => ({ id: d.id, kind: d.kind === 'ui' || d.kind === 'macro' ? d.kind : 'graph', name: d.name || 'ไฟล์', named: !!d.named, ...(d.kind === 'macro' ? { mid: d.mid } : {}) }));
     S.cur = saved.cur; if (saved.project) S.project = saved.project;
     if (Array.isArray(saved.signals)) S.signals = saved.signals;
+    if (Array.isArray(saved.macros)) S.macros = saved.macros;
+    S.list = S.list.filter((d) => d.kind !== 'macro' || S.macros.some((m) => m.uid === d.mid));
+    if (!S.list.length) { const id = newId(); S.list.push({ id, name: 'ไฟล์ใหม่ 1', named: false, kind: 'graph' }); S.cur = id; }
   } else {
     const ls0 = ls.get('soundnode.signals'); if (Array.isArray(ls0)) S.signals = ls0;
     const old = ls.get('soundnode.docs');            // รุ่นที่มีแท็บแต่ทำงานทีละไฟล์
@@ -40,7 +43,7 @@
     }
   }
   if (!S.list.some((d) => d.id === S.cur)) S.cur = S.list[0].id;
-  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list, signals: S.signals });
+  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list, signals: S.signals, macros: S.macros });
   persist();
 
   /* ---------- หน้าจอ: กรอบของแต่ละแท็บซ้อนกัน แสดงทีละกรอบ (กรอบที่ซ่อนยังทำงานต่อ) ---------- */
@@ -105,6 +108,7 @@
   function uiDocNow() { const t = uiTab(); if (!t) return null; if (!UI.doc) UI.doc = UIK.normDoc(ls.get(DOC(t.id))); return UI.doc; }
   function uiRtNow() { const d = uiDocNow(); if (!d) return null; if (!UI.rt) UI.rt = UIK.initRt(d); return UI.rt; }
   function uiNotify(what, data) { for (const id of S.frames.keys()) { try { const w = win(id); w && w.SN_onUi && w.SN_onUi(what, data); } catch (e) {} } }
+  function macroNotify(fromId) { for (const id of S.frames.keys()) { if (id === fromId) continue; try { const w = win(id); w && w.SN_onMacros && w.SN_onMacros(); } catch (e) {} } }
   function nextName(base) { let k = 1; while (S.list.some((d) => d.name === base + ' ' + k)) k++; return base + ' ' + k; }
 
   /* ---------- ฐานข้อมูลไฟล์เสียง (ที่เดียวกับ AudioStore ใน nodes.js) ---------- */
@@ -167,8 +171,20 @@
     uiKey(key) {                                      // ปุ่มลัดแป้นพิมพ์ของปุ่มบนจอ (ทำงานแม้สถานะ “ซ่อน”)
       const d = uiDocNow(), rt = uiRtNow(); if (!d || !rt || !key) return false;
       const k = String(key).toUpperCase(); let hit = false;
-      UIK.liveList(d, rt).forEach(({ c, set, st }) => { if (c.kind === 'button' && st !== 'off' && c.key && String(c.key).toUpperCase() === k) { hit = true; window.SN_SHELL.uiPress(c.idx, set.idx); } });
+      UIK.liveList(d, rt).forEach(({ c, set, st }) => {
+        if (st === 'off' || !c.key || String(c.key).toUpperCase() !== k) return;
+        if (c.kind === 'button') { hit = true; window.SN_SHELL.uiPress(c.idx, set.idx); }
+        else if (c.kind === 'toggle') { hit = true; window.SN_SHELL.uiInput(c.idx, set.idx, UIK.valueOf(c, rt) ? 0 : 1, true); }
+      });
       return hit;
+    },
+    // ผู้ใช้ลากแถบเลื่อน / กดสวิตช์บนจอ → เก็บค่า + อีเวนต์ “เมื่อค่าบนจอ UI เปลี่ยน” ในทุกไฟล์กราฟ
+    uiInput(idx, setIdx, v, fin) {
+      const rt = uiRtNow(); if (!rt) return;
+      rt.val[+idx] = +v || 0;
+      const data = { ctrl: +idx, set: +setIdx || 0, value: +v || 0, input: true, fin: !!fin };
+      for (const id of S.frames.keys()) { try { const a = app(id); if (a && a.receiveUi) a.receiveUi(data); } catch (e) {} }
+      uiNotify('rt');
     },
     uiSet(idx, st) { const d = uiDocNow(), rt = uiRtNow(); if (!d || !UIK.find(d, idx)) return false; rt.st[+idx] = st; uiNotify('rt'); return true; },
     uiActivate(idx, on) { const d = uiDocNow(), rt = uiRtNow(), f = d && UIK.find(d, idx); if (!f || !f.lib || f.c) return false; rt.act[+idx] = !!on; uiNotify('rt'); return true; },
@@ -176,16 +192,57 @@
     uiValue(idx, v) { const d = uiDocNow(), rt = uiRtNow(), f = d && UIK.find(d, idx); if (!f || !f.c) return false; rt.val[+idx] = +v || 0; uiNotify('rt'); return true; },
     uiLayout(idx) { const d = uiDocNow(), rt = uiRtNow(); if (!d || !d.layouts.some((L) => L.idx === +idx)) return false; rt.layout = +idx; rt.act = {}; UIK.syncRt(d, rt); uiNotify('rt'); return true; },
     uiReset() { const d = uiDocNow(); UI.rt = d ? UIK.initRt(d) : null; uiNotify('rt'); },
+
+    /* ---------- จุดเชื่อมผสม: นิยามของโปรเจกต์ (ใช้ได้ทุกไฟล์) · แก้กราฟข้างในในแท็บ “ตัวจัดการจุดเชื่อม” ---------- */
+    load(id) {
+      const d = byId(id); if (!d) return null;
+      if (d.kind === 'macro') { const m = S.macros.find((x) => x.uid === d.mid); return m ? JSON.parse(JSON.stringify({ ...m.graph, macro: m.uid })) : null; }
+      return ls.get(DOC(id));
+    },
+    macros: () => JSON.parse(JSON.stringify(S.macros)),
+    macro: (uid) => { const m = S.macros.find((x) => x.uid === uid); return m ? JSON.parse(JSON.stringify(m)) : null; },
+    // บันทึกนิยาม (ข้อต่อ ชื่อ หรือกราฟข้างใน) → ทุกกรอบลงทะเบียนใหม่ · fromId = กรอบที่ส่งมา (ไม่ต้องแจ้งกลับ)
+    setMacro(m, fromId) {
+      if (!m || !m.uid) return false;
+      m = JSON.parse(JSON.stringify(m));
+      const i = S.macros.findIndex((x) => x.uid === m.uid);
+      if (i < 0) S.macros.push(m); else S.macros[i] = m;
+      S.list.forEach((d) => { if (d.kind === 'macro' && d.mid === m.uid && d.name !== m.name) { d.name = m.name; const f = S.frames.get(d.id); if (f) f.title = m.name; } });
+      persist(); macroNotify(fromId); renderAll();
+      return true;
+    },
+    // นิยามที่ติดมากับไฟล์ .snode / การทดลองสำเร็จรูป → เพิ่มเฉพาะที่โปรเจกต์ยังไม่มี
+    addMacros(list) {
+      let k = 0;
+      (list || []).forEach((m) => { if (m && m.uid && !S.macros.some((x) => x.uid === m.uid)) { S.macros.push(JSON.parse(JSON.stringify(m))); k++; } });
+      if (k) { persist(); macroNotify(); }
+      return k;
+    },
+    removeMacro(uid) {
+      const i = S.macros.findIndex((x) => x.uid === uid); if (i < 0) return false;
+      S.macros.splice(i, 1);
+      S.list.filter((d) => d.kind === 'macro' && d.mid === uid).forEach((d) => window.SN_SHELL.close(d.id, true));
+      persist(); macroNotify(); renderAll();
+      return true;
+    },
+    openMacro(uid) {
+      const m = S.macros.find((x) => x.uid === uid); if (!m) return null;
+      let t = S.list.find((d) => d.kind === 'macro' && d.mid === uid);
+      if (!t) { t = { id: newId(), kind: 'macro', mid: uid, name: m.name, named: true }; S.list.push(t); }
+      show(t.id);
+      return t.id;
+    },
     rename(id, name, named) {
       const d = byId(id); if (!d || !name) return;
       if (!named && d.named) return;                   // ชื่อที่ตั้งเองไม่ถูกแทนด้วยชื่อการทดลอง
+      if (d.kind === 'macro') { const m = S.macros.find((x) => x.uid === d.mid); if (m && m.name !== name) { m.name = name; macroNotify(); } }
       d.name = name; if (named) d.named = true;
       const f = S.frames.get(id); if (f) f.title = name;
       persist(); renderAll();
     },
-    close(id) {
+    close(id, force) {
       const d = byId(id); if (!d) return;
-      let dirty = false; try { const a = app(id); dirty = !!(a && a.isDirty && a.isDirty()); } catch (e) {}
+      let dirty = false; try { const a = app(id); dirty = !force && d.kind !== 'macro' && !!(a && a.isDirty && a.isDirty()); } catch (e) {}
       if (dirty && !confirm(`“${d.name}” ยังมีการแก้ไขที่ยังไม่ได้บันทึกเป็นไฟล์ — ปิดแท็บนี้เลยไหม?`)) return;
       const i = S.list.indexOf(d);
       // ปิดในรอบถัดไป: ปุ่ม × อยู่ในกรอบที่กำลังจะถูกลบ
@@ -209,12 +266,12 @@
     // รวบรวมทั้งโปรเจกต์ (ทุกแท็บ + ไฟล์เสียงที่กราฟอ้างถึง) — ใช้ทั้งบันทึกโปรเจกต์และส่งออกเป็นแอป
     async collect(clean) {
       const nm = S.project;
-      const files = S.list.map((d) => {
+      const files = S.list.filter((d) => d.kind !== 'macro').map((d) => {
         let data = null;
         try { const a = app(d.id); if (a && a.serialize) { data = a.serialize(); if (clean && a.markClean) a.markClean(); } } catch (e) {}
         return { name: d.name, named: d.named, kind: d.kind || 'graph', data: data || ls.get(DOC(d.id)) || (d.kind === 'ui' ? UIK.blankDoc() : BLANK()) };
       });
-      const text = JSON.stringify(files), audio = {};
+      const text = JSON.stringify([files, S.macros]), audio = {};
       const keys = (await idbDo('readonly', (s) => s.getAllKeys())) || [];
       for (const k of keys) {
         // ไฟล์ที่กราฟอ้างถึง: ชื่อเต็ม หรือชื่อไม่มีนามสกุล (โหนดบันทึกเสียงเก็บชื่อ “เสียงของฉัน” → ไฟล์ “เสียงของฉัน.wav”)
@@ -223,7 +280,7 @@
         const bytes = await idbDo('readonly', (s) => s.get(k));
         if (bytes) audio[k] = await toDataURL(bytes);
       }
-      return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: S.list.findIndex((d) => d.id === S.cur), signals: S.signals, files, audio };
+      return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: Math.max(0, S.list.filter((d) => d.kind !== 'macro').findIndex((d) => d.id === S.cur)), signals: S.signals, macros: S.macros, files, audio };
     },
     toDataURL,
     /* เปิดไฟล์จากเครื่อง (.snode / .snproj / .snui / .json) — ใช้ตอนดับเบิลคลิกไฟล์ในแอปที่ติดตั้งแล้ว */
@@ -284,6 +341,7 @@
           return { id, kind: ui ? 'ui' : 'graph', name: f.name || 'ไฟล์ ' + (i + 1), named: f.named !== false }; });
         S.project = p.name || S.project;
         S.signals = Array.isArray(p.signals) ? p.signals : [];   // ไฟล์ในโปรเจกต์จะเพิ่มนิยามที่ขาดเองตอนเปิด
+        S.macros = Array.isArray(p.macros) ? p.macros : [];
         show(S.list[clamp(p.cur | 0, 0, S.list.length - 1)].id);
       }, 0);
       return true;

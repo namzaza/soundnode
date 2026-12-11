@@ -27,6 +27,7 @@
     { id: 'wave', name: 'คลื่นและการซ้อนทับ', icon: '〰', ids: ['interference', 'cancel', 'beats', 'harmonics'] },
     { id: 'filter', name: 'ตัวกรองและการตัดเสียง', icon: '◐', ids: ['lowpass', 'notch', 'anc', 'comb', 'mic'] },
     { id: 'logic', name: 'ตัวแปรและลอจิกกราฟ', icon: '⑂', ids: ['calc', 'lfo', 'protect', 'zones', 'notes'] },
+    { id: 'showcase', name: 'โชว์โหนดใหม่ · จอ UI', icon: '✨', ids: ['tuner', 'ambulance', 'rhythm'] },
     { id: 'system', name: 'ระบบเสียงจำลอง', icon: '🏗', ids: ['playlist', 'studio', 'melody', 'train', 'elevator', 'crossing', 'voice'] },
   ];
 
@@ -1150,6 +1151,335 @@
           ['dUp', 0, 'mxB', 0], ['dDn1', 0, 'mxB', 1], ['dDn2', 0, 'mxB', 2],
           ['bp', 0, 'mx', 0], ['clk', 0, 'mx', 1], ['mxB', 0, 'mx', 2], ['alm', 0, 'mx', 3],
           ['mx', 0, 'sc', 0], ['sc', 0, 'sp', 0],
+        ],
+      };
+    })(),
+
+    /* ---------- จูนเนอร์ตั้งสายกีตาร์: จอ UI + ตรวจจับโน้ต + แถบเลื่อน/สวิตช์ + จุดเชื่อมผสม ---------- */
+    (() => {
+      const U = 1073741825;
+      const I = { main: U, note: U + 3, hz: U + 4, bar: U + 5, status: U + 7, target: U + 8, ref: U + 10, test: U + 11, slide: U + 12, strings: U + 20 };
+      const T = (idx, name, x, y, w, h, text, size, more) => ({ idx, kind: 'text', name, ax: 0, ay: 0, x, y, w, h, text, size, ha: 'center', va: 'middle', outline: false, ...(more || {}) });
+      const ST = [['E2', 82.41], ['A2', 110], ['D3', 146.83], ['G3', 196], ['B3', 246.94], ['E4', 329.63]];
+      const ui = {
+        app: 'SoundNode', kind: 'ui', v: 1, aspect: '16:9', bg: 'dark', next: U + 30, cur: I.main,
+        layouts: [{ idx: I.main, name: 'จูนเนอร์', uses: [{ idx: I.strings, on: true }], items: [
+          { idx: U + 1, kind: 'panel', name: 'กรอบจอ', ax: 0, ay: 0, x: 560, y: 400, w: 960, h: 640, bg: '#0E1013', bgA: 94, radius: 26, oc: '#7CC4FF', oa: 18 },
+          T(U + 2, 'หัวเรื่อง', 560, 125, 900, 50, 'จูนเนอร์กีตาร์ · ตั้งสายมาตรฐาน E A D G B E', 22, { color: '#8FA3B3' }),
+          T(I.note, 'โน้ตที่ได้ยิน', 560, 290, 500, 200, '—', 150, { color: '#FFFFFF' }),
+          T(I.hz, 'ความถี่ที่ได้ยิน', 560, 410, 600, 50, '0.0 Hz', 26, { color: '#7CC4FF' }),
+          { idx: I.bar, kind: 'bar', name: 'เข็มเซนต์', ax: 0, ay: 0, x: 560, y: 490, w: 760, h: 26, value: 50, max: 100, fill: '#8FD14F', showText: false, radius: 13 },
+          T(U + 6, 'สเกล', 560, 530, 780, 36, 'ต่ำไป ◀ −50 เซนต์        ตรง        +50 เซนต์ ▶ สูงไป', 16, { color: '#6E7E8C' }),
+          T(I.status, 'สถานะ', 560, 600, 900, 56, '🎸 เลือกสาย แล้วดีดสาย (หรือเปิด “เสียงทดสอบ”)', 24, { color: '#E8E8EE' }),
+          T(I.target, 'เป้าหมาย', 560, 665, 900, 44, 'เป้าหมาย: สาย 5 · A2 · 110.00 Hz', 20, { color: '#FFB347' }),
+          { idx: I.ref, kind: 'toggle', name: 'เสียงอ้างอิง', ax: 0, ay: 0, x: 1340, y: 500, w: 360, h: 60, text: '🔊 เสียงอ้างอิงของสาย', value: 0, key: 'R' },
+          { idx: I.test, kind: 'toggle', name: 'เสียงทดสอบ', ax: 0, ay: 0, x: 1340, y: 590, w: 360, h: 60, text: '🎚 เสียงทดสอบ (แทนไมค์)', value: 0, key: 'T', on: '#7CC4FF' },
+          { idx: I.slide, kind: 'slider', name: 'ความถี่เสียงทดสอบ', ax: 0, ay: 0, x: 1340, y: 690, w: 360, h: 74, text: 'ความถี่เสียงทดสอบ', value: 107, min: 70, max: 360, step: 0.1, dec: 1, unit: 'Hz', fill: '#7CC4FF' },
+        ] }],
+        lib: [{ idx: I.strings, name: 'ปุ่มเลือกสาย', controls: ST.map(([nm], i) => ({ idx: I.strings + 1 + i, kind: 'button', name: 'สาย ' + (6 - i), ax: 0, ay: 0, x: 1220 + (i % 3) * 120, y: 175 + Math.floor(i / 3) * 110, w: 108, h: 90, text: `${6 - i}\n${nm}`, key: String(i + 1), size: 20, radius: 18 })) }],
+      };
+      // จุดเชื่อมผสม: ความถี่ที่ได้ยิน + ความถี่เป้าหมาย → ค่าเพี้ยน (เซนต์) + ตำแหน่งเข็ม (%)
+      const cents = {
+        uid: 'mtunercents', name: 'แปลงความถี่เป็นเซนต์', cat: 'ดนตรี', desc: 'ค่าเพี้ยน = 1200·log₂(f / f_เป้าหมาย) เซนต์ · ตำแหน่งเข็ม = 50 + เซนต์ (0–100)',
+        xin: false, xouts: [], ains: [], aouts: [],
+        ins: [{ id: 'f', name: 'ความถี่ที่ได้ยิน', type: 'num' }, { id: 'tg', name: 'ความถี่เป้าหมาย', type: 'num', def: 110 }],
+        outs: [{ id: 'c', name: 'เพี้ยน (เซนต์)', type: 'num' }, { id: 'bar', name: 'ตำแหน่งเข็ม %', type: 'num' }],
+        graph: { vars: [], nodes: [
+          { id: 'min', type: 'mc_in', x: 40, y: 120, params: {} },
+          { id: 'e1', type: 'expr', x: 320, y: 40, title: 'เซนต์ = 1200·log₂(a/b)', params: { expr: 'round(1200 * log(max(a, 1) / max(b, 1)) / log(2))' } },
+          { id: 'e2', type: 'expr', x: 320, y: 300, title: 'เข็ม % = 50 + เซนต์', params: { expr: 'max(0, min(100, 50 + a))' } },
+          { id: 'mout', type: 'mc_out', x: 640, y: 120, params: {} },
+        ], conns: [['min', 'v0', 'e1', 'p:a'], ['min', 'v1', 'e1', 'p:b'], ['e1', 'v0', 'e2', 'p:a'], ['e1', 'v0', 'mout', 'p:o_c'], ['e2', 'v0', 'mout', 'p:o_bar']] },
+      };
+      const say = (id, x, y, title, text, more) => ({ id, type: 'ui_text', x, y, title, p: { idx: I.status, text, dec: 0, ...(more || {}) } });
+      return {
+        id: 'tuner', title: 'จูนเนอร์ตั้งสายกีตาร์ (จอ UI)', tag: 'ตรวจจับโน้ต · แถบเลื่อน/สวิตช์บนจอ · จุดเชื่อมผสม · f = 440·2^((n−69)/12)',
+        ui, macros: [cents],
+        vars: [
+          { name: 'ID สายที่เลือก', value: 1, min: 0, max: 5, type: 'int', step: 1, unit: '', desc: 'ID ในรายการ (0 = สาย 6 E2 … 5 = สาย 1 E4)' },
+          { name: 'ชื่อสาย', type: 'list', unit: '', desc: 'ข้อความเป้าหมายบนจอ', value: ST.map(([nm, f], i) => `สาย ${6 - i} · ${nm} · ${f.toFixed(2)} Hz`) },
+          { name: 'ความถี่สาย', type: 'list', unit: 'Hz', desc: 'ความถี่มาตรฐานของสายเปล่า (A4 = 440 Hz)', value: ST.map(([, f]) => f) },
+          { name: 'ตรงเมื่อเพี้ยนไม่เกิน', value: 5, min: 1, max: 30, type: 'int', step: 1, unit: 'เซนต์', desc: 'หูคนทั่วไปแยกได้ราว 5–10 เซนต์' },
+        ],
+        info: {
+          formula: 'f(โน้ต) = 440 · 2^((n − 69) / 12)   (n = เลข MIDI, A4 = 69)\nเพี้ยน = 1200 · log₂(f_ได้ยิน / f_เป้าหมาย) เซนต์   (100 เซนต์ = ครึ่งเสียง)',
+          about: 'จูนเนอร์จริงทำงานแบบเดียวกับการทดลองนี้: ไมโครโฟน → โหนด “ตรวจจับความถี่และโน้ต” หาความถี่มูลฐานด้วยออโตคอร์รีเลชัน → เทียบกับความถี่มาตรฐานของสายที่เลือก แล้วแสดงเป็นเข็มเซนต์บนจอ UI การคำนวณเซนต์ถูกห่อเป็น “จุดเชื่อมผสม” ชื่อ “แปลงความถี่เป็นเซนต์” (หมวดจุดเชื่อมผสม › ดนตรี) — คลิกขวา → เปิดในตัวจัดการจุดเชื่อม เพื่อดูกราฟข้างใน ส่วนสวิตช์และแถบเลื่อนบนจอคุมเสียงโดยตรงผ่านโหนด “รับค่าจากจอ UI” (ไม่ต้องใช้เส้นขาว)',
+          steps: [
+            'กด “▶ เริ่มเสียง” และอนุญาตไมโครโฟน · จอ UI เปิดขึ้นเอง',
+            'ไม่มีกีตาร์? เปิดสวิตช์ “🎚 เสียงทดสอบ” (แป้น T) แล้วลากแถบเลื่อนความถี่ — เข็มเลื่อนตาม เมื่อเข้าใกล้ 110 Hz จะขึ้น “✓ ตรงแล้ว”',
+            'กดปุ่มสาย 1–6 บนจอ (แป้น 1–6) เพื่อเปลี่ยนเป้าหมาย · เปิด “🔊 เสียงอ้างอิง” (แป้น R) เพื่อฟังเสียงที่ถูกต้องของสายนั้น',
+            'ลองลากให้ได้ 220 Hz ขณะเป้าหมายเป็น A2 → ชื่อโน้ตเป็น A3 แต่เพี้ยน +1200 เซนต์ = สูงไปหนึ่งอ็อกเทฟพอดี',
+            'คลิกขวาที่โหนด “แปลงความถี่เป็นเซนต์” → เปิดในตัวจัดการจุดเชื่อม → ดูสูตรข้างใน และลองเพิ่มข้อต่อ',
+          ],
+          real: 'ใช้ตั้งสายเครื่องดนตรีทุกชนิด ตรวจระดับเสียงร้องในการฝึกร้องเพลง และเป็นพื้นฐานของระบบปรับเสียงอัตโนมัติ (Auto-Tune) · ช่างจูนเปียโนใช้หลักเดียวกันแต่ละเอียดถึง 1 เซนต์',
+        },
+        nodes: [
+          { id: 'n1', type: 'note', x: -420, y: -60, title: '① เสียงเข้า', p: { text: 'ไมโครโฟน + เสียงทดสอบ (สวิตช์/แถบเลื่อนบนจอ)\n→ ตรวจจับความถี่ → ปิดเสียงไมค์ไม่ให้หอน\nเสียงอ้างอิงของสายที่เลือก → ลำโพง' } },
+          { id: 'mic', type: 'mic', x: 0, y: 0, p: { gain: 1 } },
+          { id: 'tOsc', type: 'osc', x: 0, y: 160, title: 'เสียงทดสอบ (แทนกีตาร์)', p: { wave: 'sawtooth', freq: 107, amp: 0 } },
+          { id: 'gSl', type: 'ui_get', x: -340, y: 200, title: 'แถบเลื่อนความถี่', p: { idx: I.slide } },
+          { id: 'gTt', type: 'ui_get', x: -340, y: 330, title: 'สวิตช์เสียงทดสอบ', p: { idx: I.test } },
+          { id: 'eTA', type: 'expr', x: -340, y: 430, title: 'ดัง = สวิตช์ × 0.3', p: { expr: 'a * 0.3' } },
+          { id: 'mx', type: 'mix', x: 300, y: 0 },
+          { id: 'pd', type: 'pitch', x: 560, y: 0, p: { th: -55 } },
+          { id: 'mute', type: 'gain', x: 840, y: 0, title: 'ปิดเสียงไมค์ (กันหอน)', p: { gain: 0 } },
+          { id: 'ref', type: 'osc', x: 560, y: 330, title: 'เสียงอ้างอิงของสาย', p: { wave: 'triangle', freq: 110, amp: 0 } },
+          { id: 'gRt', type: 'ui_get', x: 260, y: 470, title: 'สวิตช์เสียงอ้างอิง', p: { idx: I.ref } },
+          { id: 'eRA', type: 'expr', x: 260, y: 570, title: 'ดัง = สวิตช์ × 0.3', p: { expr: 'a * 0.3' } },
+          { id: 'mx2', type: 'mix', x: 1080, y: 160, title: 'รวมเข้าลำโพง' },
+          { id: 'sp', type: 'speaker', x: 1320, y: 160 },
+          { id: 'gId', type: 'getvar', x: -340, y: 700, p: { name: 'ID สายที่เลือก' } },
+          { id: 'lF', type: 'list_get', x: 0, y: 700, title: 'ความถี่ของสายที่เลือก', p: { list: 'ความถี่สาย' } },
+          { id: 'lN', type: 'list_get', x: 0, y: 850, title: 'ชื่อสายที่เลือก', p: { list: 'ชื่อสาย' } },
+          { id: 'mc', type: 'mc_mtunercents', x: 840, y: 330 },
+
+          { id: 'n2', type: 'note', x: -420, y: 1000, title: '② เลือกสาย', p: { text: 'กดปุ่มสาย (เฉพาะชุด “ปุ่มเลือกสาย”)\nID = ดัชนีปุ่ม − ดัชนีชุด − 1' } },
+          { id: 'st', type: 'ev_start', x: 0, y: 1000 },
+          { id: 'evS', type: 'ev_ui', x: 0, y: 1120, title: 'กดปุ่มเลือกสาย', p: { only: I.strings } },
+          { id: 'sIdx', type: 'expr', x: 0, y: 1300, title: 'ID สาย = ดัชนี − ชุด − 1', p: { expr: `a - ${I.strings} - 1` } },
+          { id: 'sSet', type: 'setvar', x: 300, y: 1120, title: 'ตั้งสายที่เลือก', p: { name: 'ID สายที่เลือก', fire: false } },
+          { id: 'tTg', type: 'ui_text', x: 600, y: 1060, title: 'แสดงเป้าหมาย', p: { idx: I.target, text: 'เป้าหมาย: {x}', dec: 0 } },
+          { id: 'bp', type: 'play', x: 900, y: 1060, title: 'เสียงตอบรับปุ่ม', p: { wave: 'sine', freq: 1320, dur: 0.06, amp: 0.2 } },
+
+          { id: 'n3', type: 'note', x: -420, y: 1500, title: '③ แสดงผลทุก 0.1 วินาที', p: { text: 'ได้ยินชัด (ความมั่นใจ > 0.6)?\n→ โน้ต · Hz · เข็ม → ตรง / สูงไป / ต่ำไป' } },
+          { id: 'tk', type: 'ev_tick', x: 0, y: 1500, title: 'ทุก 0.1 วินาที', p: { sec: 0.1 } },
+          { id: 'clr', type: 'compare', x: 0, y: 1650, title: 'ได้ยินชัด?', p: { op: 'gt', b: 0.6 } },
+          { id: 'brOk', type: 'branch', x: 300, y: 1500, title: 'มีเสียงชัดเจน?' },
+          { id: 'tN', type: 'ui_text', x: 600, y: 1440, title: 'ชื่อโน้ต', p: { idx: I.note, text: '{x}', dec: 0 } },
+          { id: 'tH', type: 'ui_text', x: 900, y: 1440, title: 'ความถี่', p: { idx: I.hz, text: '{x} Hz', dec: 1 } },
+          { id: 'tB', type: 'ui_text', x: 1200, y: 1440, title: 'เข็ม', p: { idx: I.bar, mode: 'value', dec: 0 } },
+          { id: 'gTol', type: 'getvar', x: 1200, y: 1700, p: { name: 'ตรงเมื่อเพี้ยนไม่เกิน' } },
+          { id: 'abs', type: 'expr', x: 1200, y: 1820, title: '|เซนต์|', p: { expr: 'abs(a)' } },
+          { id: 'inT', type: 'compare', x: 1500, y: 1760, title: 'ตรงแล้ว?', p: { op: 'le' } },
+          { id: 'brIn', type: 'branch', x: 1500, y: 1440, title: 'ตรงแล้ว?' },
+          say('sOk', 1800, 1380, 'ตรงแล้ว', '✓ ตรงแล้ว! ({x} เซนต์)'),
+          { id: 'hi', type: 'compare', x: 1800, y: 1760, title: 'สูงไป?', p: { op: 'gt', b: 0 } },
+          { id: 'brHi', type: 'branch', x: 1800, y: 1560, title: 'สูงไป?' },
+          say('sHi', 2100, 1500, 'สูงไป', '▼ สูงไป +{x} เซนต์ — คลายสายลง'),
+          say('sLo', 2100, 1660, 'ต่ำไป', '▲ ต่ำไป {x} เซนต์ — ขันสายขึ้น'),
+          say('sQ', 600, 1640, 'ยังไม่ได้ยิน', '🎸 ดีดสาย หรือเปิด “เสียงทดสอบ” แล้วลากแถบเลื่อน'),
+        ],
+        conns: [
+          ['gSl', 'v0', 'tOsc', 'p:freq'], ['gTt', 'v0', 'eTA', 'p:a'], ['eTA', 'v0', 'tOsc', 'p:amp'],
+          ['gRt', 'v0', 'eRA', 'p:a'], ['eRA', 'v0', 'ref', 'p:amp'],
+          ['gId', 'v0', 'lF', 'p:index'], ['gId', 'v0', 'lN', 'p:index'], ['lF', 'v0', 'ref', 'p:freq'],
+          ['pd', 'v0', 'mc', 'p:i_f'], ['lF', 'v0', 'mc', 'p:i_tg'],
+          // ① ②
+          ['st', 'x0', 'tTg', 'xi'], ['lN', 'v0', 'tTg', 'p:x'],
+          ['evS', 'v2', 'sIdx', 'p:a'], ['sIdx', 'v0', 'sSet', 'p:value'],
+          ['evS', 'x0', 'sSet', 'xi'], ['sSet', 'x0', 'tTg', 'xi'], ['tTg', 'x0', 'bp', 'xi'],
+          // ③
+          ['tk', 'x0', 'brOk', 'xi'], ['pd', 'v3', 'clr', 'p:a'], ['clr', 'v0', 'brOk', 'p:cond'],
+          ['brOk', 'x0', 'tN', 'xi'], ['pd', 'v1', 'tN', 'p:x'],
+          ['tN', 'x0', 'tH', 'xi'], ['pd', 'v0', 'tH', 'p:x'],
+          ['tH', 'x0', 'tB', 'xi'], ['mc', 'v1', 'tB', 'p:x'],
+          ['tB', 'x0', 'brIn', 'xi'], ['mc', 'v0', 'abs', 'p:a'], ['abs', 'v0', 'inT', 'p:a'], ['gTol', 'v0', 'inT', 'p:b'], ['inT', 'v0', 'brIn', 'p:cond'],
+          ['brIn', 'x0', 'sOk', 'xi'], ['mc', 'v0', 'sOk', 'p:x'],
+          ['brIn', 'x1', 'brHi', 'xi'], ['mc', 'v0', 'hi', 'p:a'], ['hi', 'v0', 'brHi', 'p:cond'],
+          ['brHi', 'x0', 'sHi', 'xi'], ['mc', 'v0', 'sHi', 'p:x'], ['brHi', 'x1', 'sLo', 'xi'], ['mc', 'v0', 'sLo', 'p:x'],
+          ['brOk', 'x1', 'sQ', 'xi'],
+          // เสียง
+          ['mic', 0, 'mx', 0], ['tOsc', 0, 'mx', 1], ['mx', 0, 'pd', 0], ['pd', 0, 'mute', 0], ['mute', 0, 'mx2', 0],
+          ['tOsc', 0, 'mx2', 1], ['ref', 0, 'mx2', 2], ['bp', 0, 'mx2', 3], ['mx2', 0, 'sp', 0],
+        ],
+      };
+    })(),
+
+    /* ---------- รถพยาบาลวิ่งผ่าน: ดอปเพลอร์ + สเปกโตรแกรม + แถบเลื่อนบนจอ UI ---------- */
+    (() => {
+      const U = 1073741825;
+      const I = { main: U, heard: U + 3, dir: U + 4, speed: U + 5, dist: U + 6, vs: U + 10, vo: U + 11, siren: U + 12 };
+      const T = (idx, name, x, y, w, h, text, size, more) => ({ idx, kind: 'text', name, ax: 0, ay: 0, x, y, w, h, text, size, ha: 'center', va: 'middle', outline: false, ...(more || {}) });
+      const ui = {
+        app: 'SoundNode', kind: 'ui', v: 1, aspect: '16:9', bg: 'scene', next: U + 20, cur: I.main,
+        layouts: [{ idx: I.main, name: 'ถนนจำลอง', uses: [], items: [
+          { idx: U + 1, kind: 'panel', name: 'แผงข้อมูล', ax: 0, ay: 0, x: 560, y: 380, w: 900, h: 560, bg: '#0B0D12', bgA: 80, radius: 24, oc: '#FF6B5A', oa: 22 },
+          T(U + 2, 'หัวเรื่อง', 560, 150, 860, 50, '🚑 รถพยาบาลวิ่งผ่านคุณ — ปรากฏการณ์ดอปเพลอร์', 24, { color: '#FFB3A8' }),
+          T(I.heard, 'ความถี่ที่ได้ยิน', 560, 300, 860, 130, '— Hz', 92, { color: '#FFFFFF' }),
+          T(I.dir, 'ทิศทาง', 560, 420, 860, 56, 'รอสัญญาณ…', 26, { color: '#FFD36B' }),
+          { idx: I.dist, kind: 'bar', name: 'ระยะห่าง', ax: 0, ay: 0, x: 560, y: 510, w: 760, h: 24, value: 0, max: 130, fill: '#FF6B5A', showText: true, radius: 12, size: 13 },
+          T(U + 7, 'ป้ายระยะ', 560, 548, 760, 30, 'ระยะห่างจากคุณ (เมตร)', 15, { color: '#8A93A0' }),
+          T(I.speed, 'ความเร็ว', 560, 610, 860, 44, 'ความเร็วรถ 0 km/h', 22, { color: '#CFE3F0' }),
+          { idx: I.vs, kind: 'slider', name: 'ความเร็วรถพยาบาล', ax: 0, ay: 0, x: 1330, y: 250, w: 420, h: 80, text: '🚑 ความเร็วรถพยาบาล', value: 25, min: 0, max: 60, step: 0.5, dec: 1, unit: 'm/s', fill: '#FF6B5A' },
+          { idx: I.vo, kind: 'slider', name: 'ความเร็วผู้ฟัง', ax: 0, ay: 0, x: 1330, y: 370, w: 420, h: 80, text: '🚗 คุณขับรถสวนทาง', value: 0, min: 0, max: 40, step: 0.5, dec: 1, unit: 'm/s', fill: '#7CC4FF' },
+          { idx: I.siren, kind: 'toggle', name: 'ไซเรน', ax: 0, ay: 0, x: 1330, y: 480, w: 420, h: 64, text: '🚨 เปิดไซเรน', value: 1, key: 'S', on: '#FF6B5A' },
+          T(U + 13, 'คำอธิบาย', 1330, 620, 420, 170, 'เข้าใกล้ = คลื่นถูกบีบ → ความถี่สูงขึ้น\nผ่านไปแล้ว = คลื่นถูกยืด → ความถี่ต่ำลง\nดูสเปกโตรแกรมในกราฟ: เส้นความถี่เป็นรูปตัว S', 17, { color: '#B8C2CC', bg: '#000000', bgA: 45, radius: 14 }),
+        ] }],
+        lib: [],
+      };
+      return {
+        id: 'ambulance', title: 'รถพยาบาลวิ่งผ่าน (ดอปเพลอร์ + สเปกโตรแกรม)', tag: "f' = f₀·(v + vₒ)/(v − vₛ cosθ) · แถบเลื่อนบนจอ UI",
+        ui,
+        vars: [],
+        info: {
+          formula: "f' = f₀ · (v + vₒ·cosθ) / (v − vₛ·cosθ)     v = 343 m/s (เสียงในอากาศ)\nเข้าใกล้ (cosθ > 0) → f' > f₀ · วิ่งผ่านไปแล้ว (cosθ < 0) → f' < f₀",
+          about: 'ไซเรนรถพยาบาลแบบสองจังหวะ (770 / 960 Hz สลับกัน) ผ่านโหนด “ปรากฏการณ์ดอปเพลอร์” ซึ่งจำลองรถวิ่งผ่านหน้าผู้ฟังซ้ำไปเรื่อย ๆ: เวลาหน่วงของเสียงเปลี่ยนตามระยะทาง จึงได้ยินความถี่เลื่อนขึ้นตอนเข้าใกล้และลดลงทันทีที่วิ่งผ่าน โหนด “สเปกโตรแกรม” วาดความถี่ตามเวลาให้เห็นเส้นโค้งรูปตัว S จอ UI มีแถบเลื่อนความเร็วรถและความเร็วผู้ฟังที่ต่อเข้าโหนดดอปเพลอร์ตรง ๆ ผ่าน “รับค่าจากจอ UI” และสวิตช์เปิด/ปิดไซเรน',
+          steps: [
+            'กด “▶ เริ่มเสียง” — ฟังไซเรนดังขึ้นและสูงขึ้นตอนเข้าใกล้ แล้วต่ำลงและเบาลงหลังวิ่งผ่าน (ใส่หูฟังจะได้ยินเสียงเคลื่อนจากซ้ายไปขวาด้วย)',
+            'ลากแถบเลื่อน “ความเร็วรถพยาบาล” ไปที่ 0 → ความถี่ไม่เลื่อน · ลากไป 60 m/s (216 km/h) → เลื่อนมากขึ้นชัดเจน',
+            'ลาก “คุณขับรถสวนทาง” ขึ้น → ความเร็วสัมพัทธ์เพิ่ม ความถี่เลื่อนมากขึ้นอีก',
+            'ดูโหนดสเปกโตรแกรม: เส้นไซเรนสองระดับเลื่อนขึ้นแล้วตกลงเป็นรูปตัว S ทุกครั้งที่รถวิ่งผ่าน',
+            'กดสวิตช์ “เปิดไซเรน” (แป้น S) → บันทึก (Log) แสดงข้อความจากโหนด “เมื่อค่าบนจอ UI เปลี่ยน”',
+          ],
+          real: 'เรดาร์ตรวจจับความเร็วของตำรวจ อัลตราซาวนด์ดอปเพลอร์วัดการไหลของเลือดในหลอดเลือด เรดาร์ตรวจอากาศ และนักดาราศาสตร์ใช้ “การเลื่อนไปทางแดง” วัดว่ากาแล็กซีกำลังเคลื่อนออกจากเรา — ล้วนเป็นหลักการเดียวกับเสียงรถพยาบาล',
+        },
+        nodes: [
+          { id: 'n1', type: 'note', x: -400, y: -80, title: '① ไซเรนสองจังหวะ', p: { text: 'ความถี่ = 770 + 190 × (สลับทุก 0.55 วินาที)\nสวิตช์บนจอคุมความดัง' } },
+          { id: 'fS', type: 'expr', x: -340, y: 40, title: 'ไซเรน 770 ↔ 960 Hz', p: { expr: 'a + b * (floor(t / 0.55) % 2)', a: 770, b: 190 } },
+          { id: 'gSi', type: 'ui_get', x: -340, y: 260, title: 'สวิตช์ไซเรน', p: { idx: I.siren } },
+          { id: 'eA', type: 'expr', x: -340, y: 380, title: 'ดัง = สวิตช์ × 0.28', p: { expr: 'a * 0.28' } },
+          { id: 'osc', type: 'osc', x: 0, y: 0, title: 'ไซเรน', p: { wave: 'sawtooth', freq: 770, amp: 0.28 } },
+          { id: 'flt', type: 'filter', x: 280, y: 0, p: {} },
+          { id: 'gVs', type: 'ui_get', x: 280, y: 330, title: 'แถบเลื่อนความเร็วรถ', p: { idx: I.vs } },
+          { id: 'gVo', type: 'ui_get', x: 280, y: 450, title: 'แถบเลื่อนความเร็วผู้ฟัง', p: { idx: I.vo } },
+          { id: 'dop', type: 'doppler', x: 560, y: 0, p: { vs: 25, vo: 0, f0: 770, y: 8, span: 120 } },
+          { id: 'spg', type: 'spectro', x: 860, y: 0, p: { fmax: '2000', scale: 'lin', speed: 2 } },
+          { id: 'sp', type: 'speaker', x: 1140, y: 0 },
+
+          { id: 'n2', type: 'note', x: -400, y: 640, title: '② จอ UI ทุก 0.15 วินาที', p: { text: 'ความถี่ที่ได้ยิน · ทิศทาง · ระยะห่าง · ความเร็ว km/h' } },
+          { id: 'tk', type: 'ev_tick', x: 0, y: 640, title: 'ทุก 0.15 วินาที', p: { sec: 0.15 } },
+          { id: 'tH', type: 'ui_text', x: 300, y: 640, title: 'ความถี่ที่ได้ยิน', p: { idx: I.heard, text: '{x} Hz', dec: 0 } },
+          { id: 'tD', type: 'ui_text', x: 600, y: 640, title: 'ระยะห่าง', p: { idx: I.dist, mode: 'value', dec: 0 } },
+          { id: 'kmh', type: 'expr', x: 600, y: 900, title: 'km/h = m/s × 3.6', p: { expr: 'a * 3.6' } },
+          { id: 'tS', type: 'ui_text', x: 900, y: 640, title: 'ความเร็ว', p: { idx: I.speed, text: 'ความเร็วรถ {x} km/h', dec: 0 } },
+          { id: 'brA', type: 'branch', x: 1200, y: 640, title: 'กำลังเข้าใกล้?' },
+          { id: 'tIn', type: 'ui_text', x: 1500, y: 580, title: 'เข้าใกล้', p: { idx: I.dir, text: '◀◀ กำลังเข้าใกล้ — เสียงสูงกว่าจริง (f > f₀)', dec: 0 } },
+          { id: 'tOut', type: 'ui_text', x: 1500, y: 760, title: 'ผ่านไปแล้ว', p: { idx: I.dir, text: 'วิ่งผ่านไปแล้ว ▶▶ — เสียงต่ำกว่าจริง (f < f₀)', dec: 0 } },
+
+          { id: 'evV', type: 'ev_ui_value', x: 0, y: 1080, title: 'กดสวิตช์ไซเรน', p: { only: I.siren, when: 'end' } },
+          { id: 'brS', type: 'branch', x: 300, y: 1080, title: 'เปิดอยู่?' },
+          { id: 'pOn', type: 'printstr', x: 600, y: 1020, p: { text: '🚨 เปิดไซเรน — ได้ยินเสียงเลื่อนตามดอปเพลอร์' } },
+          { id: 'pOff', type: 'printstr', x: 600, y: 1200, p: { text: '🔇 ปิดไซเรน' } },
+        ],
+        conns: [
+          ['fS', 'v0', 'osc', 'p:freq'], ['fS', 'v0', 'dop', 'p:f0'], ['gSi', 'v0', 'eA', 'p:a'], ['eA', 'v0', 'osc', 'p:amp'],
+          ['gVs', 'v0', 'dop', 'p:vs'], ['gVo', 'v0', 'dop', 'p:vo'], ['gVs', 'v0', 'kmh', 'p:a'],
+          ['tk', 'x0', 'tH', 'xi'], ['dop', 'v0', 'tH', 'p:x'],
+          ['tH', 'x0', 'tD', 'xi'], ['dop', 'v1', 'tD', 'p:x'],
+          ['tD', 'x0', 'tS', 'xi'], ['kmh', 'v0', 'tS', 'p:x'],
+          ['tS', 'x0', 'brA', 'xi'], ['dop', 'v2', 'brA', 'p:cond'], ['brA', 'x0', 'tIn', 'xi'], ['brA', 'x1', 'tOut', 'xi'],
+          ['evV', 'x0', 'brS', 'xi'], ['evV', 'v0', 'brS', 'p:cond'], ['brS', 'x0', 'pOn', 'xi'], ['brS', 'x1', 'pOff', 'xi'],
+          ['osc', 0, 'flt', 0], ['flt', 0, 'dop', 0], ['dop', 0, 'spg', 0], ['spg', 0, 'sp', 0],
+        ],
+      };
+    })(),
+
+    /* ---------- เกมกดตามจังหวะ: เมโทรนอม + จอ UI + จุดเชื่อมผสมให้คะแนน ---------- */
+    (() => {
+      const U = 1073741825;
+      const I = { main: U, dot: U + 3, grade: U + 4, ms: U + 5, score: U + 6, combo: U + 7, hit: U + 8, bpm: U + 9, metro: U + 10, reset: U + 11 };
+      const T = (idx, name, x, y, w, h, text, size, more) => ({ idx, kind: 'text', name, ax: 0, ay: 0, x, y, w, h, text, size, ha: 'center', va: 'middle', outline: false, ...(more || {}) });
+      const ui = {
+        app: 'SoundNode', kind: 'ui', v: 1, aspect: '16:9', bg: 'grid', next: U + 20, cur: I.main,
+        layouts: [{ idx: I.main, name: 'เวทีจังหวะ', uses: [], items: [
+          { idx: U + 1, kind: 'panel', name: 'เวที', ax: 0, ay: 0, x: 560, y: 430, w: 940, h: 700, bg: '#120E1A', bgA: 90, radius: 30, oc: '#C3B4F4', oa: 24 },
+          T(U + 2, 'หัวเรื่อง', 560, 130, 900, 54, '🥁 เกมกดตามจังหวะ — ตีให้ตรงจังหวะเมโทรนอม', 24, { color: '#D9CFF9' }),
+          { idx: I.dot, kind: 'icon', name: 'ไฟจังหวะ', ax: 0, ay: 0, x: 560, y: 260, w: 150, h: 150, text: '●', size: 120, color: '#FF5A8A' },
+          T(I.grade, 'ผลการตี', 560, 400, 900, 90, 'พร้อมไหม?', 54, { color: '#FFFFFF' }),
+          T(I.ms, 'คลาดเคลื่อน', 560, 470, 900, 40, 'กด “ตี!” หรือแป้น J ให้ตรงกับไฟกะพริบ', 20, { color: '#B8C2CC' }),
+          T(I.score, 'คะแนน', 560, 540, 900, 50, 'คะแนน 0', 30, { color: '#FFD36B' }),
+          { idx: I.combo, kind: 'bar', name: 'คอมโบ', ax: 0, ay: 0, x: 560, y: 600, w: 700, h: 22, value: 0, max: 20, fill: '#C3B4F4', showText: true, radius: 11, size: 12 },
+          { idx: I.hit, kind: 'button', name: 'ปุ่มตี', ax: 0, ay: 0, x: 560, y: 700, w: 460, h: 96, text: '🥁 ตี!', key: 'J', size: 34, radius: 48, bg: '#5B3FD1', bgA: 95 },
+          { idx: I.bpm, kind: 'slider', name: 'ความเร็ว BPM', ax: 0, ay: 0, x: 1350, y: 300, w: 400, h: 80, text: 'ความเร็ว', value: 90, min: 50, max: 180, step: 1, dec: 0, unit: 'BPM', fill: '#C3B4F4' },
+          { idx: I.metro, kind: 'toggle', name: 'เสียงเมโทรนอม', ax: 0, ay: 0, x: 1350, y: 410, w: 400, h: 62, text: '🔔 เสียงเมโทรนอม', value: 1, key: 'M', on: '#C3B4F4' },
+          { idx: I.reset, kind: 'button', name: 'ปุ่มเริ่มใหม่', ax: 0, ay: 0, x: 1350, y: 510, w: 400, h: 64, text: '⟲ เริ่มนับคะแนนใหม่', key: 'R', size: 18 },
+          T(U + 12, 'กติกา', 1350, 660, 400, 160, 'คลาดไม่เกิน 70 ms = 🎯 เพอร์เฟกต์ (+2)\nไม่เกิน 140 ms = 👍 ดี (+1)\nมากกว่านั้น = ❌ พลาด (คอมโบหาย)', 17, { color: '#B8C2CC', bg: '#000000', bgA: 45, radius: 14 }),
+        ] }],
+        lib: [],
+      };
+      // จุดเชื่อมผสม: เวลาที่กด + เวลาจังหวะล่าสุด + คาบ → คลาดเคลื่อน (ms) + คะแนน
+      const judge = {
+        uid: 'mrhythmjudge', name: 'ให้คะแนนจังหวะ', cat: 'เกม', desc: 'คลาดเคลื่อน = ระยะถึงจังหวะที่ใกล้ที่สุด (ก่อนหรือหลัง) · คะแนน 2 / 1 / 0 ตามเกณฑ์ 70 ms',
+        xin: false, xouts: [], ains: [], aouts: [],
+        ins: [{ id: 'hit', name: 'เวลาที่กด (s)', type: 'num' }, { id: 'beat', name: 'จังหวะล่าสุด (s)', type: 'num' }, { id: 'per', name: 'คาบจังหวะ (s)', type: 'num', def: 0.6 }],
+        outs: [{ id: 'ms', name: 'คลาดเคลื่อน (ms)', type: 'num' }, { id: 'pts', name: 'คะแนน', type: 'int' }],
+        graph: { vars: [], nodes: [
+          { id: 'min', type: 'mc_in', x: 40, y: 120, params: {} },
+          { id: 'e1', type: 'expr', x: 330, y: 40, title: 'ms ถึงจังหวะที่ใกล้ที่สุด', params: { expr: 'min((a - b) % c, c - (a - b) % c) * 1000' } },
+          { id: 'e2', type: 'expr', x: 330, y: 300, title: 'คะแนน 2 / 1 / 0', params: { expr: 'max(0, 2 - floor(a / 70))' } },
+          { id: 'mout', type: 'mc_out', x: 660, y: 120, params: {} },
+        ], conns: [['min', 'v0', 'e1', 'p:a'], ['min', 'v1', 'e1', 'p:b'], ['min', 'v2', 'e1', 'p:c'], ['e1', 'v0', 'e2', 'p:a'], ['e1', 'v0', 'mout', 'p:o_ms'], ['e2', 'v0', 'mout', 'p:o_pts']] },
+      };
+      const tx = (id, x, y, idx, title, text, more) => ({ id, type: 'ui_text', x, y, title, p: { idx, text, dec: 0, ...(more || {}) } });
+      return {
+        id: 'rhythm', title: 'เกมกดตามจังหวะ (จอ UI)', tag: 'BPM = 60 / คาบ · แถบเลื่อนความเร็ว · จุดเชื่อมผสมให้คะแนน',
+        ui, macros: [judge],
+        vars: [
+          { name: 'คะแนน', value: 0, min: 0, max: 999, type: 'int', step: 1, unit: '', desc: 'คะแนนสะสม' },
+          { name: 'คอมโบ', value: 0, min: 0, max: 20, type: 'int', step: 1, unit: 'ครั้ง', desc: 'ตีโดนติดต่อกันกี่ครั้ง' },
+          { name: 'จังหวะล่าสุด', value: 0, min: 0, max: 1e9, step: 0.001, unit: 's', desc: 'เวลาที่เมโทรนอมเคาะครั้งล่าสุด' },
+        ],
+        info: {
+          formula: 'คาบ T = 60 / BPM วินาที\nคลาดเคลื่อน = min(Δ mod T, T − Δ mod T)   Δ = เวลากด − เวลาจังหวะล่าสุด',
+          about: 'เมโทรนอม (ทุก ๆ ช่วงเวลา) เคาะตามความเร็วที่ตั้งจากแถบเลื่อนบนจอ UI และจำเวลาจังหวะล่าสุดไว้ เมื่อกดปุ่ม “ตี!” จุดเชื่อมผสม “ให้คะแนนจังหวะ” คำนวณว่าห่างจากจังหวะที่ใกล้ที่สุดกี่มิลลิวินาที (ทั้งกดก่อนหรือหลังจังหวะ) แล้วให้คะแนน 2 / 1 / 0 — มนุษย์ทั่วไปตีได้คลาดเคลื่อนราว 20–60 ms มือกลองอาชีพต่ำกว่า 10 ms',
+          steps: [
+            'กด “▶ เริ่มเสียง” — ฟังเสียงเคาะและดูไฟกะพริบสีชมพูบนจอ UI',
+            'กด “🥁 ตี!” หรือแป้น J ให้พร้อมเสียงเคาะ → ดูผล เพอร์เฟกต์ / ดี / พลาด และค่าคลาดเคลื่อนเป็น ms',
+            'ลากแถบเลื่อนความเร็วไป 150 BPM → ยากขึ้นมาก · ไป 60 BPM → ง่ายกว่าแต่ต้องนับในใจ',
+            'ปิดสวิตช์ “เสียงเมโทรนอม” (แป้น M) → เหลือแต่ไฟกะพริบ ลองตีตามภาพอย่างเดียว เทียบกับตีตามเสียง (หูตอบสนองเร็วกว่าตา)',
+            'คลิกขวาที่โหนด “ให้คะแนนจังหวะ” → เปิดในตัวจัดการจุดเชื่อม → ลองแก้เกณฑ์ 70 ms ในสูตร',
+          ],
+          real: 'เกมดนตรีอย่าง Taiko หรือเกมกดตามโน้ตใช้หลักการนี้ นักดนตรีฝึกกับเมโทรนอม และงานวิจัยด้านประสาทวิทยาวัดเวลาตอบสนองของมนุษย์ต่อเสียงเทียบกับภาพด้วยการทดลองแบบนี้',
+        },
+        nodes: [
+          { id: 'n1', type: 'note', x: -420, y: -60, title: '① เมโทรนอม', p: { text: 'คาบ = 60 / BPM (จากแถบเลื่อน)\nทุกจังหวะ: จำเวลา → (เสียงเคาะ) → ไฟกะพริบ' } },
+          { id: 'gB', type: 'ui_get', x: -360, y: 80, title: 'แถบเลื่อน BPM', p: { idx: I.bpm } },
+          { id: 'per', type: 'expr', x: -360, y: 200, title: 'คาบ = 60 / BPM', p: { expr: '60 / max(a, 30)' } },
+          { id: 'tm', type: 'time', x: -360, y: 330 },
+          { id: 'gM', type: 'ui_get', x: -360, y: 430, title: 'สวิตช์เมโทรนอม', p: { idx: I.metro } },
+          { id: 'tk', type: 'ev_tick', x: 0, y: 0, title: 'ทุกจังหวะ', p: { sec: 0.667 } },
+          { id: 'sB', type: 'setvar', x: 300, y: 0, title: 'จำเวลาจังหวะ', p: { name: 'จังหวะล่าสุด', fire: false } },
+          { id: 'brM', type: 'branch', x: 600, y: 0, title: 'เปิดเสียงเมโทรนอม?' },
+          { id: 'clk', type: 'play', x: 900, y: -60, title: 'เสียงเคาะ', p: { wave: 'square', freq: 1200, dur: 0.04, amp: 0.25 } },
+          { id: 'on', type: 'ui_state', x: 1200, y: 0, title: 'ไฟติด', p: { idx: I.dot, state: 'on' } },
+          { id: 'w', type: 'wait', x: 1500, y: 0, p: { sec: 0.1 } },
+          { id: 'off', type: 'ui_state', x: 1800, y: 0, title: 'ไฟดับ', p: { idx: I.dot, state: 'hide' } },
+
+          { id: 'n2', type: 'note', x: -420, y: 560, title: '② ตี!', p: { text: 'จุดเชื่อมผสม “ให้คะแนนจังหวะ”\n→ คะแนน 2 = เพอร์เฟกต์ · 1 = ดี · 0 = พลาด' } },
+          { id: 'gLB', type: 'getvar', x: -360, y: 700, p: { name: 'จังหวะล่าสุด' } },
+          { id: 'jd', type: 'mc_mrhythmjudge', x: 0, y: 760 },
+          { id: 'evH', type: 'ev_ui', x: 0, y: 580, title: 'กดปุ่มตี', p: { only: I.hit } },
+          { id: 'add', type: 'addvar', x: 340, y: 580, title: 'คะแนน += ผล', p: { name: 'คะแนน' } },
+          { id: 'tMs', type: 'ui_text', x: 640, y: 580, title: 'คลาดเคลื่อน', p: { idx: I.ms, text: 'คลาดเคลื่อน {x} ms', dec: 0 } },
+          { id: 'hitOk', type: 'compare', x: 640, y: 860, title: 'ตีโดน?', p: { op: 'ge', b: 1 } },
+          { id: 'brHit', type: 'branch', x: 940, y: 580, title: 'ตีโดน?' },
+          { id: 'cmb', type: 'addvar', x: 1240, y: 520, title: 'คอมโบ +1', p: { name: 'คอมโบ', by: 1 } },
+          { id: 'perf', type: 'compare', x: 1240, y: 860, title: 'เพอร์เฟกต์?', p: { op: 'ge', b: 2 } },
+          { id: 'brP', type: 'branch', x: 1540, y: 520, title: 'เพอร์เฟกต์?' },
+          tx('gP', 1840, 460, I.grade, '🎯 เพอร์เฟกต์', '🎯 เพอร์เฟกต์!'),
+          { id: 'dP', type: 'play', x: 2140, y: 460, title: 'เสียงเพอร์เฟกต์', p: { wave: 'sine', freq: 1568, dur: 0.15, amp: 0.3 } },
+          tx('gG', 1840, 640, I.grade, '👍 ดี', '👍 ดี'),
+          { id: 'c0', type: 'setvar', x: 1240, y: 720, title: 'คอมโบ = 0', p: { name: 'คอมโบ', value: 0 } },
+          tx('gX', 1540, 720, I.grade, '❌ พลาด', '❌ พลาด'),
+          { id: 'dX', type: 'play', x: 1840, y: 800, title: 'เสียงพลาด', p: { wave: 'sawtooth', freq: 140, dur: 0.18, amp: 0.25 } },
+
+          { id: 'n3', type: 'note', x: -420, y: 1100, title: '③ คะแนนบนจอ', p: { text: 'ตัวแปรเปลี่ยน → อัปเดตจอ · ปุ่มเริ่มใหม่ → ล้างคะแนน' } },
+          { id: 'evSc', type: 'ev_var', x: 0, y: 1100, p: { name: 'คะแนน' } },
+          tx('tSc', 300, 1100, I.score, 'แสดงคะแนน', 'คะแนน {x}'),
+          { id: 'evCb', type: 'ev_var', x: 0, y: 1260, p: { name: 'คอมโบ' } },
+          tx('tCb', 300, 1260, I.combo, 'แถบคอมโบ', '', { mode: 'value' }),
+          { id: 'evR', type: 'ev_ui', x: 0, y: 1420, title: 'กดเริ่มใหม่', p: { only: I.reset } },
+          { id: 'r1', type: 'setvar', x: 300, y: 1420, title: 'คะแนน = 0', p: { name: 'คะแนน', value: 0 } },
+          { id: 'r2', type: 'setvar', x: 600, y: 1420, title: 'คอมโบ = 0', p: { name: 'คอมโบ', value: 0 } },
+          tx('r3', 900, 1420, I.grade, 'พร้อม', 'พร้อมไหม?'),
+          { id: 'sp', type: 'speaker', x: 2440, y: 300 },
+          { id: 'mx', type: 'mix', x: 2200, y: 300 },
+        ],
+        conns: [
+          ['gB', 'v0', 'per', 'p:a'], ['per', 'v0', 'tk', 'p:sec'], ['tm', 'v0', 'sB', 'p:value'], ['gM', 'v0', 'brM', 'p:cond'],
+          ['tk', 'x0', 'sB', 'xi'], ['sB', 'x0', 'brM', 'xi'], ['brM', 'x0', 'clk', 'xi'], ['clk', 'x0', 'on', 'xi'], ['brM', 'x1', 'on', 'xi'],
+          ['on', 'x0', 'w', 'xi'], ['w', 'x0', 'off', 'xi'],
+          ['tm', 'v0', 'jd', 'p:i_hit'], ['gLB', 'v0', 'jd', 'p:i_beat'], ['per', 'v0', 'jd', 'p:i_per'],
+          ['evH', 'x0', 'add', 'xi'], ['jd', 'v1', 'add', 'p:by'],
+          ['add', 'x0', 'tMs', 'xi'], ['jd', 'v0', 'tMs', 'p:x'],
+          ['tMs', 'x0', 'brHit', 'xi'], ['jd', 'v1', 'hitOk', 'p:a'], ['hitOk', 'v0', 'brHit', 'p:cond'],
+          ['brHit', 'x0', 'cmb', 'xi'], ['cmb', 'x0', 'brP', 'xi'], ['jd', 'v1', 'perf', 'p:a'], ['perf', 'v0', 'brP', 'p:cond'],
+          ['brP', 'x0', 'gP', 'xi'], ['gP', 'x0', 'dP', 'xi'], ['brP', 'x1', 'gG', 'xi'],
+          ['brHit', 'x1', 'c0', 'xi'], ['c0', 'x0', 'gX', 'xi'], ['gX', 'x0', 'dX', 'xi'],
+          ['evSc', 'x0', 'tSc', 'xi'], ['evSc', 'v1', 'tSc', 'p:x'],
+          ['evCb', 'x0', 'tCb', 'xi'], ['evCb', 'v1', 'tCb', 'p:x'],
+          ['evR', 'x0', 'r1', 'xi'], ['r1', 'x0', 'r2', 'xi'], ['r2', 'x0', 'r3', 'xi'],
+          ['clk', 0, 'mx', 0], ['dP', 0, 'mx', 1], ['dX', 0, 'mx', 2], ['mx', 0, 'sp', 0],
         ],
       };
     })(),
