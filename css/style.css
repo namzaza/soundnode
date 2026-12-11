@@ -130,6 +130,15 @@ body.shell { margin: 0; overflow: hidden; background: #151518; }
 .preset.active::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--c-source); }
 .preset.active .f { color: var(--c-source); }
 
+/* แท็บหมวดย่อยของแผงโหนด */
+#paltabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 2px 6px; }
+.ptab { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 12px; border: 1px solid #2e2e35; background: #1b1b20; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+.ptab:hover { color: var(--text); border-color: #44444d; }
+.ptab.on { background: #2a2a31; border-color: #6a6a76; color: var(--text); }
+.ptab .pi { font-size: 11px; line-height: 1; opacity: .85; }
+.ptab .pc { font-size: 9.5px; color: var(--dim); font-family: 'JetBrains Mono', monospace; }
+.ptab.on .pc { color: var(--muted); }
+#palette > .cat-h:first-child { margin-top: 4px; }
 .cat-h { display: flex; align-items: center; gap: 7px; margin: 12px 4px 5px; font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .cat-h i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
 .cat-h em { font-style: normal; text-transform: none; letter-spacing: 0; color: var(--dim); }

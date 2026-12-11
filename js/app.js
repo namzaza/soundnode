@@ -1461,7 +1461,7 @@
           if (n) selectOnly(n.id);
           closeMenu();
         });
-        bt.dataset.q = (d.title + ' ' + d.desc + ' ' + cat.name).toLowerCase();
+        bt.dataset.q = (d.title + ' ' + d.desc + ' ' + cat.name + ' ' + topicOf(type)).toLowerCase();
         g.btns.push(bt);
         menu.appendChild(bt);
       });
@@ -2074,12 +2074,48 @@ window.addEventListener('load', function () {
       pl.appendChild(b);
     });
 
+    buildPalette();
+
+    $('#addVar').addEventListener('click', () => {
+      let i = state.vars.length + 1; while (state.vars.some((v) => v.name === 'ตัวแปร' + i)) i++;
+      state.vars.push({ ...normVar({ name: 'ตัวแปร' + i, value: 1, min: 0, max: 10 }), _open: true });
+      renderVars(); graphChanged(); save('เพิ่มตัวแปร');
+    });
+  }
+
+  /* ---------- แผงโหนด: แท็บหมวดย่อย (รายการ ตัวจับเวลา ตัวแปร …) ---------- */
+  const TOPICS = window.SN_TOPICS || [{ id: 'all', name: 'ทั้งหมด', icon: '☰' }];
+  const topicOf = (type) => TOPICS.filter((t) => t.types && t.types.includes(type)).map((t) => t.name).join(' ');
+  let palTopic = 'all';
+  try { const t = localStorage.getItem('soundnode.paltab'); if (TOPICS.some((x) => x.id === t)) palTopic = t; } catch (e) {}
+  function buildPalette() {
     const pal = $('#palette');
+    let bar = $('#paltabs');
+    if (!bar) { bar = el('div'); bar.id = 'paltabs'; pal.parentNode.insertBefore(bar, pal); }
+    bar.innerHTML = '';
+    TOPICS.forEach((t) => {
+      const cnt = t.types ? t.types.filter((k) => DEFS[k]).length : Object.keys(DEFS).length;
+      const b = el('button', 'ptab' + (t.id === palTopic ? ' on' : ''), `<span class="pi"></span><span class="pn"></span><span class="pc">${cnt}</span>`);
+      b.querySelector('.pi').textContent = t.icon || ''; b.querySelector('.pn').textContent = t.name;
+      b.title = t.id === 'all' ? 'โหนดทั้งหมด แบ่งตามสี' : 'โหนดเกี่ยวกับ' + t.name;
+      b.addEventListener('click', () => {
+        palTopic = t.id; try { localStorage.setItem('soundnode.paltab', t.id); } catch (e) {}
+        buildPalette(); pal.scrollTop = 0;
+      });
+      bar.appendChild(b);
+    });
+    pal.innerHTML = '';
+    const topic = TOPICS.find((t) => t.id === palTopic);
+    const want = topic && topic.types ? new Set(topic.types) : null;
     let lastFam = null;
     Object.entries(CATS).forEach(([ck, cat]) => {
-      if (cat.fam !== lastFam) { lastFam = cat.fam; const f = el('div', 'fam-h'); f.textContent = FAMS[cat.fam]; pal.appendChild(f); }
+      // เรียงตามลำดับในหมวดย่อย (ที่ตั้งใจเรียงไว้) ไม่ใช่ลำดับในไฟล์
+      let items = Object.entries(DEFS).filter(([k, d]) => d.cat === ck && (!want || want.has(k)));
+      if (want) items.sort((a, b) => topic.types.indexOf(a[0]) - topic.types.indexOf(b[0]));
+      if (!items.length) return;
+      if (!want && cat.fam !== lastFam) { lastFam = cat.fam; const f = el('div', 'fam-h'); f.textContent = FAMS[cat.fam]; pal.appendChild(f); }
       const h = el('div', 'cat-h', `<i></i>${cat.name} <em>${cat.th}</em>`); h.style.setProperty('--c', cat.color); pal.appendChild(h);
-      Object.entries(DEFS).filter(([, d]) => d.cat === ck).forEach(([type, d]) => {
+      items.forEach(([type, d]) => {
         const it = el('div', 'pal', `<span class="sw${d.create ? '' : ' v'}"></span><span><span class="nm"></span><span class="ds"></span></span>`);
         it.style.setProperty('--c', cat.color);
         it.querySelector('.nm').textContent = d.title; it.querySelector('.ds').textContent = d.desc;
@@ -2094,12 +2130,6 @@ window.addEventListener('load', function () {
         });
         pal.appendChild(it);
       });
-    });
-
-    $('#addVar').addEventListener('click', () => {
-      let i = state.vars.length + 1; while (state.vars.some((v) => v.name === 'ตัวแปร' + i)) i++;
-      state.vars.push({ ...normVar({ name: 'ตัวแปร' + i, value: 1, min: 0, max: 10 }), _open: true });
-      renderVars(); graphChanged(); save('เพิ่มตัวแปร');
     });
   }
 

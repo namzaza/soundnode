@@ -54,6 +54,19 @@
   };
   Object.entries(CATS).forEach(([k, c]) => { c.use = USE[k]; });
   const FAMS = { logic: 'ลอจิกกราฟ · เส้นดำเนินการ', audio: 'สัญญาณเสียง', other: 'อื่น ๆ' };
+  // หมวดย่อยตามเรื่อง (แท็บในแผงโหนด) — โหนดหนึ่งอยู่ได้หลายหมวด · โหนดใหม่ที่ไม่อยู่ในหมวดใดยังเห็นในแท็บ “ทั้งหมด”
+  const TOPICS = [
+    { id: 'all', name: 'ทั้งหมด', icon: '☰' },
+    { id: 'flow', name: 'ลำดับงาน', icon: '▶', types: ['ev_start', 'ev_key', 'ev_button', 'ev_cross', 'branch', 'multi', 'seq', 'loop', 'wait'] },
+    { id: 'var', name: 'ตัวแปร', icon: '𝑥', types: ['getvar', 'setvar', 'addvar', 'ev_var', 'getlocal', 'setlocal'] },
+    { id: 'list', name: 'รายการ', icon: '≣', types: ['list_make', 'list_get', 'list_find', 'list_has', 'list_len', 'list_insert', 'list_set', 'list_remove', 'list_clear', 'list_each'] },
+    { id: 'timer', name: 'ตัวจับเวลา', icon: '⏱', types: ['timer_start', 'ev_timer', 'timer_ctl', 'timer_state', 'ev_tick', 'wait'] },
+    { id: 'time', name: 'วันและเวลา', icon: '📅', types: ['ts_now', 'ts_split', 'ts_make', 'ts_format', 'duration', 'time'] },
+    { id: 'signal', name: 'สัญญาณ', icon: '📡', types: ['signal', 'ev_signal'] },
+    { id: 'math', name: 'คำนวณ', icon: '∑', types: ['number', 'math', 'expr', 'compare', 'logic', 'select', 'convert', 'func', 'map', 'random', 'wavelen', 'lfo'] },
+    { id: 'text', name: 'ข้อความ', icon: '💬', types: ['print', 'printstr', 'speak', 'ts_format', 'note'] },
+    { id: 'sound', name: 'เสียง', icon: '♪', types: ['osc', 'noise', 'file', 'mic', 'play', 'playfile', 'speak', 'recorder', 'gain', 'invert', 'delay', 'filter', 'aswitch', 'aswitchN', 'mix', 'level', 'scope', 'fft', 'meter', 'watch', 'speaker'] },
+  ];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nowS = () => performance.now() / 1000;
 
@@ -1857,6 +1870,7 @@
 
   window.SN_CATS = CATS;
   window.SN_FAMS = FAMS;
+  window.SN_TOPICS = TOPICS;
   window.SN_DEFS = DEFS;
   window.SN_fmtV = fmtV;
   window.SN_nice = nice;
