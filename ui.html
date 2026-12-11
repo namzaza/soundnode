@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="author" content="น้ำ กรวิชญ์">
+  <title>การจัดการ กลุ่มควบคุม UI — SoundNode</title>
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/ui.css">
+</head>
+<body class="uied">
+<div id="uapp">
+  <!-- แถบบน: แท็บไฟล์ (ใช้ร่วมกับไฟล์กราฟ) + โหมด -->
+  <header id="top">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+        <path d="M5 6 C11 6 9 16 17 16" stroke="#9a9aa6" stroke-width="1.4" fill="none"/>
+        <rect x="1" y="3" width="7" height="6" rx="1.5" fill="#e8568c"/>
+        <rect x="14" y="13" width="7" height="6" rx="1.5" fill="#a6d34a"/>
+        <rect x="14" y="3" width="7" height="6" rx="1.5" fill="#ff8a4c"/>
+      </svg>
+      <span class="name">SoundNode</span>
+      <span class="sub">ห้องแล็บฟิสิกส์เสียง</span>
+    </div>
+    <div id="ftabs">
+      <div id="ftlist"></div>
+      <button id="ftadd" title="สร้างไฟล์ใหม่ (แท็บใหม่)">+</button>
+    </div>
+    <div class="umode" role="tablist">
+      <button data-m="edit" class="on" title="แก้ไขการจัดวาง">✎ แก้ไข</button>
+      <button data-m="run" title="ทดลองใช้: คลิกปุ่มบนจอ → อีเวนต์ในไฟล์กราฟ">▶ ทดลองใช้</button>
+    </div>
+    <button class="uib" id="uReset" title="รีเซ็ตสถานะขณะทำงานกลับเป็นค่าเริ่มต้น">⟲</button>
+    <i class="usep"></i>
+    <button class="uib" id="uOpen" title="เปิดไฟล์ UI .snui (Ctrl+O)"><svg viewBox="0 0 20 20"><path d="M4 5 H8 L10 7 H16 V15 H4 Z M10 13 V9 M8 11 L10 9 L12 11"/></svg></button>
+    <button class="uib" id="uSave" title="บันทึกไฟล์ UI เป็น .snui (Ctrl+S)"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg></button>
+    <input id="uFileIn" type="file" hidden>
+    <button class="uib uxapp ut" id="uTestApp" title="ทดสอบในสถานการณ์จริง: เปิดแอปในแท็บใหม่ เหมือนไฟล์ที่ส่งออก (เห็นเฉพาะจอ UI กราฟทำงานจริง) พร้อมแผงบันทึกคำสั่งจากโหนดคุม UI">🧪 ทดสอบแบบแอป</button>
+    <button class="uib uxapp" id="uExport" title="ส่งออกเป็นแอป (.html ไฟล์เดียว) — ผู้เปิดเห็นเฉพาะจอ UI แก้ไขไม่ได้">📦 ส่งออกเป็นแอป</button>
+    <i class="usep"></i>
+    <button class="uib" id="uUndo" title="เลิกทำ (Ctrl+Z)"><svg viewBox="0 0 20 20"><path d="M8 5 L4 9 L8 13 M4 9 H12 a4 4 0 0 1 0 8 H10"/></svg></button>
+    <button class="uib" id="uRedo" title="ทำซ้ำ (Ctrl+Y)"><svg viewBox="0 0 20 20"><path d="M12 5 L16 9 L12 13 M16 9 H8 a4 4 0 0 0 0 8 H10"/></svg></button>
+  </header>
+
+  <!-- แถบที่สอง: หน้าการจัดวาง / คลังกลุ่มควบคุม / คลังองค์ประกอบ · สัดส่วนจอ · ซูม -->
+  <nav id="ubar">
+    <div class="utabs">
+      <button data-v="layout" class="on"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M3 8 H17 M8 8 V16"/></svg>การจัดวางอินเทอร์เฟซ</button>
+      <button data-v="lib"><svg viewBox="0 0 20 20"><path d="M4 4 H16 V16 H4 Z M7 8 H13 M7 11 H13 M7 14 H10"/></svg>คลังกลุ่มควบคุม UI</button>
+      <button data-v="comp"><svg viewBox="0 0 20 20"><path d="M4 4 H9 V9 H4 Z M11 4 H16 V9 H11 Z M4 11 H9 V16 H4 Z M11 11 H16 V16 H11 Z"/></svg>คลังองค์ประกอบ</button>
+    </div>
+    <div class="uctl">
+      <label class="usel" title="สัดส่วนจอ"><svg viewBox="0 0 20 20"><path d="M3 4.5 H17 V13.5 H3 Z M7 16.5 H13"/></svg><select id="uAspect"></select></label>
+      <label class="usel" title="ระดับการซูม (Ctrl+ล้อเมาส์)"><select id="uZoom"></select></label>
+      <label class="usel" title="พื้นหลังจอ (เพื่อดูตัวอย่าง ไม่มีผลกับการทำงาน)"><select id="uBg"></select></label>
+    </div>
+    <div class="uspacer"></div>
+  </nav>
+
+  <main id="umain">
+    <aside id="uleft">
+      <div class="upane utop">
+        <div class="uph"><b id="uListTitle">การจัดวางอินเทอร์เฟซ</b><button id="uListAdd" class="uplus" title="เพิ่ม">+</button></div>
+        <div id="uList" class="ulist"></div>
+      </div>
+      <div class="upane ubot">
+        <div class="uph"><b id="uTreeTitle">รายละเอียดเลย์เอาต์</b></div>
+        <label class="usearch"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 L16.5 16.5"/></svg><input id="uFind" type="text" spellcheck="false" placeholder="ค้นหาชื่อหรือดัชนี…"></label>
+        <div id="uTree" class="utree"></div>
+      </div>
+      <button id="uAddCtl" class="uwide">เพิ่มการควบคุม UI</button>
+    </aside>
+
+    <section id="uwrap">
+      <div id="ucanvas"><div id="ustage"></div></div>
+      <div id="urun" hidden></div>
+      <div id="ufloat">
+        <button id="uDel" class="red" title="ลบชิ้นที่เลือก (Delete)"><svg viewBox="0 0 16 16"><path d="M3 4.5 H13 M6.5 4.5 V3 H9.5 V4.5 M4.5 4.5 L5.2 13 H10.8 L11.5 4.5 M7 7 V11 M9 7 V11"/></svg></button>
+        <button id="uTpl" title="คัดลอกชิ้นที่เลือกไปเป็นกลุ่มใหม่ใน “คลังกลุ่มควบคุม UI”"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M10 11 V15 M8 13 H12"/></svg>บันทึกเป็นเทมเพลต</button>
+      </div>
+      <div id="uhint"></div>
+    </section>
+
+    <aside id="uright"></aside>
+  </main>
+  <div id="toast"></div>
+</div>
+<script src="js/snfile.js"></script>
+<script src="js/pwa.js"></script>
+<script src="js/ui-runtime.js"></script>
+<script src="js/ui-editor.js"></script>
+</body>
+</html>

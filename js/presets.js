@@ -27,7 +27,7 @@
     { id: 'wave', name: 'คลื่นและการซ้อนทับ', icon: '〰', ids: ['interference', 'cancel', 'beats', 'harmonics'] },
     { id: 'filter', name: 'ตัวกรองและการตัดเสียง', icon: '◐', ids: ['lowpass', 'notch', 'anc', 'comb', 'mic'] },
     { id: 'logic', name: 'ตัวแปรและลอจิกกราฟ', icon: '⑂', ids: ['calc', 'lfo', 'protect', 'zones', 'notes'] },
-    { id: 'system', name: 'ระบบเสียงจำลอง', icon: '🏗', ids: ['playlist', 'studio', 'melody', 'train', 'crossing', 'voice'] },
+    { id: 'system', name: 'ระบบเสียงจำลอง', icon: '🏗', ids: ['playlist', 'studio', 'melody', 'train', 'elevator', 'crossing', 'voice'] },
   ];
 
   window.SN_PRESETS = [
@@ -938,6 +938,221 @@
         ['brF', 'x1', 'prJ2', 'xi'],
       ],
     },
+
+    /* ---------- ลิฟต์โดยสารพูดได้: จอ UI แผงปุ่มลิฟต์ + โหนดคุม UI ---------- */
+    (() => {
+      // ดัชนีกลุ่มควบคุม UI (คงที่ เพื่อให้โหนดในกราฟอ้างถึงได้)
+      const U = 1073741825;
+      const I = {
+        main: U, disp: U + 3, floor: U + 4, fname: U + 5, bar: U + 6, status: U + 7, door: U + 10, alarm: U + 11,
+        floors: U + 20, sign: U + 30, emer: U + 40, reset: U + 44,
+      };
+      const T = (idx, name, x, y, w, h, text, size, more) => ({ idx, kind: 'text', name, ax: 0, ay: 0, x, y, w, h, text, size, ha: 'center', va: 'middle', outline: false, ...(more || {}) });
+      const B = (idx, name, x, y, w, h, text, key, more) => ({ idx, kind: 'button', name, ax: 0, ay: 0, x, y, w, h, text, key, ...(more || {}) });
+      const P = (idx, name, x, y, w, h, more) => ({ idx, kind: 'panel', name, ax: 0, ay: 0, x, y, w, h, ...(more || {}) });
+      const FL = ['ลานจอดรถ', 'ล็อบบี้', 'ร้านอาหาร', 'ห้องสมุด', 'ดาดฟ้า'];
+      const ui = {
+        app: 'SoundNode', kind: 'ui', v: 1, aspect: '16:9', bg: 'dark', next: U + 45, cur: I.main,
+        layouts: [
+          { idx: I.main, name: 'แผงลิฟต์', uses: [{ idx: I.floors, on: true }, { idx: I.sign, on: false }], items: [
+            P(U + 1, 'กรอบจอแสดงผล', 520, 380, 820, 560, { bg: '#0B0D10', bgA: 92, radius: 22, oc: '#FFB347', oa: 22 }),
+            T(U + 2, 'ชื่อลิฟต์', 520, 145, 760, 50, 'ลิฟต์โดยสาร · อาคารวิทยาศาสตร์', 22, { color: '#8FA3B3' }),
+            T(I.disp, 'ลูกศรทิศทาง', 300, 310, 200, 200, '■', 110, { color: '#8FD14F' }),
+            T(I.floor, 'จอชั้น', 590, 310, 300, 220, '1', 170, { color: '#FFB347' }),
+            T(I.fname, 'ชื่อชั้น', 520, 455, 760, 56, FL[0], 32),
+            { idx: I.bar, kind: 'bar', name: 'แถบความสูง', ax: 0, ay: 0, x: 520, y: 525, w: 680, h: 20, value: 0, max: 100, fill: '#FFB347', showText: false, radius: 10 },
+            T(I.status, 'สถานะ', 520, 600, 780, 56, 'ประตูปิด — กดปุ่มชั้นที่ต้องการ', 22, { color: '#CFE3F0' }),
+            P(U + 8, 'แผงปุ่ม', 1210, 450, 420, 800, { bg: '#2A2D33', bgA: 95, radius: 26, oc: '#FFFFFF', oa: 10 }),
+            T(U + 9, 'หัวแผงปุ่ม', 1210, 110, 360, 50, 'เลือกชั้น (แป้น 1–5)', 20, { color: '#B8C2CC' }),
+            B(I.door, 'ปุ่มเปิดประตู', 1120, 760, 170, 70, '◀ ▶ เปิด', 'O', { size: 19 }),
+            B(I.alarm, 'ปุ่มฉุกเฉิน', 1300, 760, 170, 70, '🔔 ฉุกเฉิน', 'A', { size: 19, bg: '#8B1E1E', bgA: 95 }),
+          ] },
+          { idx: I.emer, name: 'โหมดฉุกเฉิน', uses: [], items: [
+            P(U + 41, 'พื้นฉุกเฉิน', 800, 450, 1240, 640, { bg: '#3A0D0D', bgA: 94, radius: 28, oc: '#FF6B5A', oa: 40 }),
+            T(U + 42, 'สัญลักษณ์เตือน', 800, 250, 220, 170, '⚠', 120, { color: '#FF6B5A' }),
+            T(U + 43, 'ข้อความฉุกเฉิน', 800, 450, 1080, 150, 'ลิฟต์หยุดฉุกเฉิน\nกำลังติดต่อเจ้าหน้าที่อาคาร — โปรดอยู่ในลิฟต์อย่างสงบ', 32),
+            B(I.reset, 'ปุ่มรีเซ็ต', 800, 650, 420, 76, '⟲ เจ้าหน้าที่รีเซ็ตระบบ', 'R', { size: 20 }),
+          ] },
+        ],
+        lib: [
+          { idx: I.floors, name: 'แผงปุ่มชั้น', controls: FL.map((nm, i) => B(I.floors + 1 + i, 'ปุ่มชั้น ' + (i + 1), 1210, 610 - i * 105, 300, 80, `${i + 1}   ${nm}`, String(i + 1), { size: 22, radius: 40 })).reverse() },
+          { idx: I.sign, name: 'ป้ายประตูเปิด', controls: [
+            P(U + 31, 'พื้นป้าย', 520, 760, 820, 110, { bg: '#1E4D2B', bgA: 95, radius: 18, oc: '#8FD14F', oa: 40 }),
+            T(U + 32, 'ข้อความป้าย', 520, 760, 780, 90, '◀ ▶  ประตูกำลังเปิด — โปรดระวังขณะเข้าออก', 26, { color: '#D9F7C6' }),
+          ] },
+        ],
+      };
+      const setT = (id, x, y, idx, title, text, more) => ({ id, type: 'ui_text', x, y, title, p: { idx, text, dec: 0, ...(more || {}) } });
+      return {
+        id: 'elevator', title: 'ลิฟต์โดยสารพูดได้ (จอ UI)', tag: 'จอ UI แผงปุ่มลิฟต์ · โหนดคุม UI · กริ่งบอกทิศ · เสียงประกาศชั้น',
+        ui,
+        vars: [
+          { name: 'ชั้นปัจจุบัน', value: 1, min: 1, max: 5, type: 'int', step: 1, unit: 'ชั้น', desc: 'ชั้นที่ลิฟต์อยู่ตอนนี้' },
+          { name: 'ชั้นเป้าหมาย', value: 1, min: 1, max: 5, type: 'int', step: 1, unit: 'ชั้น', desc: 'ชั้นที่ผู้โดยสารกดเลือกล่าสุด' },
+          { name: 'ทิศทาง', value: 0, min: -1, max: 1, type: 'int', step: 1, unit: '', desc: '1 ขึ้น · −1 ลง · 0 หยุด' },
+          { name: 'เวลาต่อชั้น', value: 1.6, min: 0.6, max: 5, step: 0.1, unit: 'วินาที', desc: 'เวลาที่ลิฟต์ใช้เคลื่อนที่ 1 ชั้น' },
+          { name: 'เวลาประตูเปิด', value: 4, min: 1, max: 10, step: 0.5, unit: 'วินาที', desc: 'ประตูเปิดค้างกี่วินาทีก่อนปิดเอง' },
+          { name: 'ชื่อชั้น', type: 'list', unit: '', desc: 'ชื่อที่แสดงบนจอ เรียงตามชั้น (ID 0 = ชั้น 1)', value: FL.slice() },
+          { name: 'ประกาศชั้น', type: 'list', unit: '', desc: 'ประโยคที่อ่านออกเสียงเมื่อถึงชั้น', value: FL.map((nm, i) => `ชั้น ${i + 1} ${nm}`) },
+          { name: 'ลูกศร', type: 'list', unit: '', desc: 'สัญลักษณ์ทิศทาง ID 0 = ลง · 1 = หยุด · 2 = ขึ้น', value: ['▼', '■', '▲'] },
+        ],
+        info: {
+          formula: 'ชั้น = ดัชนีปุ่มที่กด − ดัชนีชุด “แผงปุ่มชั้น”\nทิศทาง = sign(ชั้นเป้าหมาย − ชั้นปัจจุบัน)   ทุก “เวลาต่อชั้น”: ชั้นปัจจุบัน ← ชั้นปัจจุบัน + ทิศทาง\nกริ่งเมื่อถึงชั้น: ขึ้น = ดิง 1 ครั้ง (G5 784 Hz) · ลง = ดิง–ดอง 2 ครั้ง (E5 → C5)',
+          about: 'จำลองลิฟต์โดยสารที่มีหน้าจอจริง: จอ UI (ไฟล์ “การจัดการ กลุ่มควบคุม UI” ที่โหลดมาพร้อมการทดลอง) มีจอแสดงชั้น ลูกศรทิศทาง แถบความสูง และแผงปุ่มชั้น 1–5 ซึ่งเป็นกลุ่มในคลังที่เปิดใช้งานตั้งแต่เริ่ม โหนด “เมื่อกลุ่มควบคุม UI เกิดผล” ที่ตั้ง “เฉพาะ” เป็นชุดแผงปุ่มชั้น จะทำงานเฉพาะปุ่มชั้น แล้วคำนวณเลขชั้นจากดัชนีปุ่ม ตัวจับเวลาเลื่อนลิฟต์ทีละชั้น และใช้ “ตั้งข้อความ / ค่า” อัปเดตจอทุกครั้ง เมื่อถึงชั้นจะเล่นกริ่งบอกทิศ (ขึ้นดังครั้งเดียว ลงดังสองครั้ง) อ่านชื่อชั้นออกเสียง และ “เปิดใช้งาน” ป้ายประตูเปิดจากคลัง ระหว่างเคลื่อนที่ปุ่มเปิดประตูถูก “ตั้งสถานะ = ปิด” จึงกดไม่ได้ ส่วนปุ่มฉุกเฉิน “เปลี่ยนเทมเพลต” ไปหน้าโหมดฉุกเฉินทั้งจอ',
+          steps: [
+            'จอ UI ลอยเปิดขึ้นเอง (ถ้าปิดไปแล้ว กดปุ่ม “จอ UI” ที่แถบบน) → กด “▶ เริ่มเสียง” ก่อน เพื่อให้ได้ยินกริ่งและเสียงประกาศ',
+            'กดปุ่ม “4 ห้องสมุด” บนจอ (หรือแป้น 4) → ฟังเสียงตอบรับ ดูลูกศร ▲ เลขชั้น และแถบความสูงเปลี่ยนทีละชั้น',
+            'ถึงชั้น 4 → ดิง 1 ครั้ง (ขึ้น) แล้วประกาศ “ชั้น 4 ห้องสมุด” ป้ายสีเขียว “ประตูกำลังเปิด” ขึ้นมา และปิดเองใน 4 วินาที',
+            'กดชั้น 1 → ระหว่างลง ปุ่ม “เปิด” หายไป (สถานะปิด) · ถึงแล้วได้ยิน ดิง–ดอง 2 ครั้ง = ลิฟต์ขาลง',
+            'กด “🔔 ฉุกเฉิน” (แป้น A) → จอเปลี่ยนเป็นหน้าโหมดฉุกเฉิน ลิฟต์หยุดที่ชั้นปัจจุบัน · กด “เจ้าหน้าที่รีเซ็ตระบบ” (แป้น R) เพื่อกลับ',
+            'ลองแก้ “ประกาศชั้น” หรือ “เวลาต่อชั้น” ที่แผงซ้าย แล้วกด 🧪 ทดสอบแบบแอป ในเมนูโปรเจกต์ → เห็นเฉพาะจอลิฟต์ พร้อมบันทึกทุกคำสั่งจากโหนดคุม UI',
+          ],
+          real: 'ลิฟต์ตามมาตรฐานการเข้าถึง (เช่น ASME A17.1 / ADA) ต้องมีจอบอกชั้น เสียงประกาศชั้น และกริ่งบอกทิศ — ขึ้นดังครั้งเดียว ลงดังสองครั้ง — เพื่อให้ผู้พิการทางสายตารู้ว่าลิฟต์ไปทางไหนโดยไม่ต้องมองจอ ระบบจริงก็แยก “หน้าจอ” ออกจาก “ลอจิกควบคุม” แบบเดียวกับจอ UI + กราฟในการทดลองนี้',
+        },
+        nodes: [
+          { id: 'n1', type: 'note', x: -660, y: 0, title: '① เริ่มระบบ', p: { text: 'แสดงเลย์เอาต์ “แผงลิฟต์”\nตั้งจอให้ตรงกับชั้นปัจจุบัน\nชั้นเป้าหมาย = ชั้นปัจจุบัน' } },
+          { id: 'n2', type: 'note', x: -660, y: 520, title: '② กดปุ่มชั้น', p: { text: 'เมื่อกลุ่มควบคุม UI เกิดผล (เฉพาะชุด “แผงปุ่มชั้น”)\nชั้น = ดัชนีปุ่ม − ดัชนีชุด\n→ ตั้งชั้นเป้าหมาย + เสียงตอบรับ\nอยู่ชั้นนั้นแล้ว → เปิดประตู' } },
+          { id: 'n3', type: 'note', x: -660, y: 1000, title: '③ เคลื่อนที่ทีละชั้น', p: { text: 'ทุก “เวลาต่อชั้น” ถ้ายังไม่ถึง:\nปิดป้ายประตู · ปุ่มเปิดประตู = ปิด\nทิศทาง = sign(เป้าหมาย − ปัจจุบัน)\nชั้นปัจจุบัน += ทิศทาง → อัปเดตจอ' } },
+          { id: 'n4', type: 'note', x: 2700, y: 1000, title: '④ ถึงชั้น', p: { text: 'กริ่งบอกทิศ: ขึ้น 1 ครั้ง · ลง 2 ครั้ง\n→ ประกาศชั้น (อ่านออกเสียง)\n→ ปุ่มเปิดประตู = เปิด → เปิดประตู' } },
+          { id: 'n5', type: 'note', x: -660, y: 1700, title: '⑤ ประตู · ฉุกเฉิน', p: { text: 'เปิดประตู = เปิดใช้งาน “ป้ายประตูเปิด” จากคลัง\nรอ → ลบป้ายออกจากจอ\nปุ่มฉุกเฉิน → เปลี่ยนเทมเพลตเป็น “โหมดฉุกเฉิน”\nปุ่มรีเซ็ต → กลับ “แผงลิฟต์”' } },
+
+          /* ค่าที่ใช้ร่วมกัน */
+          { id: 'gCur', type: 'getvar', x: -330, y: 300, p: { name: 'ชั้นปัจจุบัน' } },
+          { id: 'gTgt', type: 'getvar', x: -330, y: 400, p: { name: 'ชั้นเป้าหมาย' } },
+          { id: 'gDir', type: 'getvar', x: 1500, y: 1500, p: { name: 'ทิศทาง' } },
+          { id: 'eq', type: 'compare', x: -50, y: 1250, title: 'ถึงชั้นเป้าหมายแล้ว?', p: { op: 'eq' } },
+          { id: 'idx0', type: 'expr', x: 1200, y: 1500, title: 'ID ในรายการ (ชั้น − 1)', p: { expr: 'a - 1' } },
+          { id: 'lName', type: 'list_get', x: 1500, y: 1250, title: 'ชื่อชั้นตาม ID', p: { list: 'ชื่อชั้น' } },
+          { id: 'hgt', type: 'expr', x: 1800, y: 1500, title: 'ความสูง % = (ชั้น − 1) × 25', p: { expr: '(a - 1) * 25' } },
+          { id: 'arI', type: 'expr', x: 1800, y: 1700, title: 'ID ลูกศร (ทิศทาง + 1)', p: { expr: 'a + 1' } },
+          { id: 'lArr', type: 'list_get', x: 2100, y: 1700, title: 'ลูกศรตามทิศทาง', p: { list: 'ลูกศร' } },
+
+          /* ① เริ่มระบบ */
+          { id: 'st', type: 'ev_start', x: 0, y: 0 },
+          { id: 'lay0', type: 'ui_layout', x: 300, y: 0, title: 'แสดงแผงลิฟต์', p: { idx: I.main } },
+          { id: 'sT0', type: 'setvar', x: 600, y: 0, title: 'เป้าหมาย = ชั้นปัจจุบัน', p: { name: 'ชั้นเป้าหมาย', fire: false } },
+          setT('tF0', 900, 0, I.floor, 'จอชั้น', '{x}'),
+          setT('tN0', 1200, 0, I.fname, 'ชื่อชั้น', '{x}'),
+          setT('tB0', 1500, 0, I.bar, 'แถบความสูง', '', { mode: 'value' }),
+          setT('tS0', 1800, 0, I.status, 'สถานะ: พร้อม', 'ประตูปิด — กดปุ่มชั้นที่ต้องการ'),
+
+          /* ② กดปุ่มชั้น */
+          { id: 'evF', type: 'ev_ui', x: 0, y: 520, title: 'กดปุ่มชั้น', p: { only: I.floors } },
+          { id: 'flr', type: 'expr', x: 0, y: 700, title: 'ชั้น = ดัชนีปุ่ม − ดัชนีชุด', p: { expr: `a - ${I.floors}` } },
+          { id: 'sT', type: 'setvar', x: 300, y: 520, title: 'ตั้งชั้นเป้าหมาย', p: { name: 'ชั้นเป้าหมาย', fire: false } },
+          { id: 'bp', type: 'play', x: 600, y: 520, title: 'เสียงตอบรับปุ่ม', p: { wave: 'sine', freq: 1320, dur: 0.08, amp: 0.25 } },
+          { id: 'brHere', type: 'branch', x: 900, y: 520, title: 'อยู่ชั้นนั้นแล้ว?' },
+          setT('tSgo', 1200, 640, I.status, 'สถานะ: กำลังไป', 'ปิดประตู → ไปชั้น {x}'),
+
+          /* ③ เคลื่อนที่ทีละชั้น */
+          { id: 'gStep', type: 'getvar', x: -330, y: 1000, p: { name: 'เวลาต่อชั้น' } },
+          { id: 'tk', type: 'ev_tick', x: 0, y: 1000, title: 'ทุก “เวลาต่อชั้น”', p: { sec: 1.6 } },
+          { id: 'brMove', type: 'branch', x: 300, y: 1000, title: 'ต้องเคลื่อนที่ไหม?' },
+          { id: 'ne', type: 'compare', x: 300, y: 1200, title: 'ปัจจุบัน ≠ เป้าหมาย', p: { op: 'ne' } },
+          { id: 'sgOff', type: 'ui_liboff', x: 600, y: 1000, title: 'ปิดป้ายประตู', p: { idx: I.sign } },
+          { id: 'dOff', type: 'ui_state', x: 900, y: 1000, title: 'ปุ่มเปิดประตู = ปิด', p: { idx: I.door, state: 'off' } },
+          { id: 'dirE', type: 'expr', x: 900, y: 1250, title: 'sign(เป้าหมาย − ปัจจุบัน)', p: { expr: 'sign(b - a)' } },
+          { id: 'sDir', type: 'setvar', x: 1200, y: 1000, title: 'ตั้งทิศทาง', p: { name: 'ทิศทาง', fire: false } },
+          { id: 'stepE', type: 'expr', x: 1200, y: 1250, title: 'ชั้นถัดไป = ปัจจุบัน + ทิศทาง', p: { expr: 'a + b' } },
+          { id: 'sCur', type: 'setvar', x: 1500, y: 1000, title: 'เลื่อนหนึ่งชั้น', p: { name: 'ชั้นปัจจุบัน' } },
+          setT('tF', 1800, 1000, I.floor, 'จอชั้น', '{x}'),
+          setT('tN', 2100, 1000, I.fname, 'ชื่อชั้น', '{x}'),
+          setT('tB', 2400, 1000, I.bar, 'แถบความสูง', '', { mode: 'value' }),
+          setT('tA', 2100, 1250, I.disp, 'ลูกศร', '{x}'),
+          { id: 'clk', type: 'play', x: 2400, y: 1250, title: 'เสียงผ่านชั้น', p: { wave: 'triangle', freq: 220, dur: 0.06, amp: 0.15 } },
+          { id: 'brArr', type: 'branch', x: 2700, y: 1250, title: 'ถึงชั้นเป้าหมายแล้ว?' },
+
+          /* ④ ถึงชั้น */
+          setT('tAst', 3000, 1250, I.disp, 'ลูกศร: หยุด', '■'),
+          { id: 'up', type: 'compare', x: 3000, y: 1500, title: 'ขาขึ้น? (ทิศทาง > 0)', p: { op: 'gt', b: 0 } },
+          { id: 'brUp', type: 'branch', x: 3300, y: 1250, title: 'ขาขึ้นหรือขาลง?' },
+          { id: 'dUp', type: 'play', x: 3600, y: 1100, title: 'ดิง ขาขึ้น (G5)', p: { wave: 'sine', freq: 784, dur: 1.2, amp: 0.4 } },
+          { id: 'dDn1', type: 'play', x: 3600, y: 1400, title: 'ดิง ขาลง (E5)', p: { wave: 'sine', freq: 659.25, dur: 0.9, amp: 0.4 } },
+          { id: 'wDn', type: 'wait', x: 3900, y: 1400, p: { sec: 0.45 } },
+          { id: 'dDn2', type: 'play', x: 4200, y: 1400, title: 'ดอง ขาลง (C5)', p: { wave: 'sine', freq: 523.25, dur: 1.2, amp: 0.4 } },
+          { id: 'wAnn', type: 'wait', x: 4500, y: 1250, title: 'รอกริ่งจบ', p: { sec: 0.7 } },
+          { id: 'lAnn', type: 'list_get', x: 4500, y: 1500, title: 'ประโยคประกาศตาม ID', p: { list: 'ประกาศชั้น' } },
+          { id: 'say', type: 'speak', x: 4800, y: 1250, title: 'ประกาศชั้น', p: { text: '{x}', lang: 'th-TH' } },
+          { id: 'sDir0', type: 'setvar', x: 5100, y: 1250, title: 'ทิศทาง = 0 (หยุด)', p: { name: 'ทิศทาง', value: 0, fire: false } },
+          { id: 'dOn', type: 'ui_state', x: 5400, y: 1250, title: 'ปุ่มเปิดประตู = เปิด', p: { idx: I.door, state: 'on' } },
+
+          /* ⑤ ประตู */
+          { id: 'evD', type: 'ev_ui', x: 0, y: 1700, title: 'กดปุ่มเปิดประตู', p: { only: I.door } },
+          { id: 'brD', type: 'branch', x: 300, y: 1700, title: 'ลิฟต์จอดอยู่?' },
+          { id: 'sgOn', type: 'ui_libon', x: 600, y: 1700, title: 'แสดงป้ายประตูเปิด', p: { idx: I.sign } },
+          setT('tSo', 900, 1700, I.status, 'สถานะ: ประตูเปิด', 'ประตูเปิด'),
+          { id: 'gOpen', type: 'getvar', x: 900, y: 1950, p: { name: 'เวลาประตูเปิด' } },
+          { id: 'wOpen', type: 'wait', x: 1200, y: 1700, title: 'ประตูเปิดค้าง', p: { sec: 4 } },
+          { id: 'brStill', type: 'branch', x: 1500, y: 1700, title: 'ยังจอดอยู่?' },
+          { id: 'sgOff2', type: 'ui_liboff', x: 1800, y: 1700, title: 'ปิดป้ายประตู', p: { idx: I.sign } },
+          setT('tSc', 2100, 1700, I.status, 'สถานะ: ประตูปิด', 'ประตูปิด — กดปุ่มชั้นที่ต้องการ'),
+          { id: 'prD', type: 'printstr', x: 600, y: 1880, title: 'เปิดประตูไม่ได้', p: { text: 'ลิฟต์กำลังเคลื่อนที่ — เปิดประตูไม่ได้', level: 'warn' } },
+
+          /* ⑤ ฉุกเฉิน */
+          { id: 'evA', type: 'ev_ui', x: 0, y: 2200, title: 'กดปุ่มฉุกเฉิน', p: { only: I.alarm } },
+          { id: 'layE', type: 'ui_layout', x: 300, y: 2200, title: 'เปลี่ยนเป็นโหมดฉุกเฉิน', p: { idx: I.emer } },
+          { id: 'sStop', type: 'setvar', x: 600, y: 2200, title: 'หยุดที่ชั้นปัจจุบัน', p: { name: 'ชั้นเป้าหมาย', fire: false } },
+          { id: 'alm', type: 'play', x: 900, y: 2200, title: 'เสียงสัญญาณเตือน', p: { wave: 'square', freq: 880, dur: 1.5, amp: 0.2 } },
+          { id: 'sayE', type: 'speak', x: 1200, y: 2200, title: 'ประกาศฉุกเฉิน', p: { text: 'ลิฟต์หยุดฉุกเฉิน กำลังติดต่อเจ้าหน้าที่ โปรดอยู่ในลิฟต์อย่างสงบ', lang: 'th-TH' } },
+          { id: 'prE', type: 'printstr', x: 1500, y: 2200, title: 'บันทึกเหตุฉุกเฉิน', p: { text: '🔔 กดปุ่มฉุกเฉินที่ชั้น {x}', level: 'error' } },
+          { id: 'evR', type: 'ev_ui', x: 0, y: 2450, title: 'กดปุ่มรีเซ็ต', p: { only: I.reset } },
+          { id: 'layR', type: 'ui_layout', x: 300, y: 2450, title: 'กลับแผงลิฟต์', p: { idx: I.main } },
+          setT('tSr', 600, 2450, I.status, 'สถานะ: กลับสู่ปกติ', 'ระบบกลับสู่ปกติ — กดปุ่มชั้นที่ต้องการ'),
+          { id: 'sayR', type: 'speak', x: 900, y: 2450, title: 'ประกาศกลับสู่ปกติ', p: { text: 'ระบบกลับสู่สภาวะปกติ', lang: 'th-TH' } },
+
+          /* เสียงออก */
+          { id: 'mxB', type: 'mix', x: 2400, y: 2250, title: 'Σ กริ่งถึงชั้น' },
+          { id: 'mx', type: 'mix', x: 2700, y: 2100 },
+          { id: 'sc', type: 'scope', x: 3000, y: 2100, p: { win: 20 } },
+          { id: 'sp', type: 'speaker', x: 3300, y: 2100, p: { vol: 0.8 } },
+        ],
+        conns: [
+          // ค่าร่วม
+          ['gCur', 'v0', 'eq', 'p:a'], ['gTgt', 'v0', 'eq', 'p:b'],
+          ['gCur', 'v0', 'idx0', 'p:a'], ['idx0', 'v0', 'lName', 'p:index'], ['gCur', 'v0', 'hgt', 'p:a'],
+          ['gDir', 'v0', 'arI', 'p:a'], ['arI', 'v0', 'lArr', 'p:index'],
+          // ①
+          ['st', 'x0', 'lay0', 'xi'], ['lay0', 'x0', 'sT0', 'xi'], ['gCur', 'v0', 'sT0', 'p:value'],
+          ['sT0', 'x0', 'tF0', 'xi'], ['gCur', 'v0', 'tF0', 'p:x'],
+          ['tF0', 'x0', 'tN0', 'xi'], ['lName', 'v0', 'tN0', 'p:x'],
+          ['tN0', 'x0', 'tB0', 'xi'], ['hgt', 'v0', 'tB0', 'p:x'],
+          ['tB0', 'x0', 'tS0', 'xi'],
+          // ②
+          ['evF', 'v2', 'flr', 'p:a'], ['flr', 'v0', 'sT', 'p:value'],
+          ['evF', 'x0', 'sT', 'xi'], ['sT', 'x0', 'bp', 'xi'], ['bp', 'x0', 'brHere', 'xi'], ['eq', 'v0', 'brHere', 'p:cond'],
+          ['brHere', 'x0', 'sgOn', 'xi'], ['brHere', 'x1', 'tSgo', 'xi'], ['flr', 'v0', 'tSgo', 'p:x'],
+          // ③
+          ['gStep', 'v0', 'tk', 'p:sec'], ['tk', 'x0', 'brMove', 'xi'],
+          ['gCur', 'v0', 'ne', 'p:a'], ['gTgt', 'v0', 'ne', 'p:b'], ['ne', 'v0', 'brMove', 'p:cond'],
+          ['brMove', 'x0', 'sgOff', 'xi'], ['sgOff', 'x0', 'dOff', 'xi'], ['dOff', 'x0', 'sDir', 'xi'],
+          ['gCur', 'v0', 'dirE', 'p:a'], ['gTgt', 'v0', 'dirE', 'p:b'], ['dirE', 'v0', 'sDir', 'p:value'],
+          ['sDir', 'x0', 'sCur', 'xi'], ['gCur', 'v0', 'stepE', 'p:a'], ['gDir', 'v0', 'stepE', 'p:b'], ['stepE', 'v0', 'sCur', 'p:value'],
+          ['sCur', 'x0', 'tF', 'xi'], ['gCur', 'v0', 'tF', 'p:x'],
+          ['tF', 'x0', 'tN', 'xi'], ['lName', 'v0', 'tN', 'p:x'],
+          ['tN', 'x0', 'tB', 'xi'], ['hgt', 'v0', 'tB', 'p:x'],
+          ['tB', 'x0', 'tA', 'xi'], ['lArr', 'v0', 'tA', 'p:x'],
+          ['tA', 'x0', 'clk', 'xi'], ['clk', 'x0', 'brArr', 'xi'], ['eq', 'v0', 'brArr', 'p:cond'],
+          // ④
+          ['brArr', 'x0', 'tAst', 'xi'], ['tAst', 'x0', 'brUp', 'xi'], ['gDir', 'v0', 'up', 'p:a'], ['up', 'v0', 'brUp', 'p:cond'],
+          ['brUp', 'x0', 'dUp', 'xi'], ['dUp', 'x0', 'wAnn', 'xi'],
+          ['brUp', 'x1', 'dDn1', 'xi'], ['dDn1', 'x0', 'wDn', 'xi'], ['wDn', 'x0', 'dDn2', 'xi'], ['dDn2', 'x0', 'wAnn', 'xi'],
+          ['wAnn', 'x0', 'say', 'xi'], ['idx0', 'v0', 'lAnn', 'p:index'], ['lAnn', 'v0', 'say', 'p:x'],
+          ['say', 'x0', 'sDir0', 'xi'], ['sDir0', 'x0', 'dOn', 'xi'], ['dOn', 'x0', 'sgOn', 'xi'],
+          // ⑤ ประตู
+          ['evD', 'x0', 'brD', 'xi'], ['eq', 'v0', 'brD', 'p:cond'], ['brD', 'x0', 'sgOn', 'xi'], ['brD', 'x1', 'prD', 'xi'],
+          ['sgOn', 'x0', 'tSo', 'xi'], ['tSo', 'x0', 'wOpen', 'xi'], ['gOpen', 'v0', 'wOpen', 'p:sec'],
+          ['wOpen', 'x0', 'brStill', 'xi'], ['eq', 'v0', 'brStill', 'p:cond'], ['brStill', 'x0', 'sgOff2', 'xi'], ['sgOff2', 'x0', 'tSc', 'xi'],
+          // ⑤ ฉุกเฉิน
+          ['evA', 'x0', 'layE', 'xi'], ['layE', 'x0', 'sStop', 'xi'], ['gCur', 'v0', 'sStop', 'p:value'],
+          ['sStop', 'x0', 'alm', 'xi'], ['alm', 'x0', 'sayE', 'xi'], ['sayE', 'x0', 'prE', 'xi'], ['gCur', 'v0', 'prE', 'p:x'],
+          ['evR', 'x0', 'layR', 'xi'], ['layR', 'x0', 'tSr', 'xi'], ['tSr', 'x0', 'sayR', 'xi'],
+          // เสียง
+          ['dUp', 0, 'mxB', 0], ['dDn1', 0, 'mxB', 1], ['dDn2', 0, 'mxB', 2],
+          ['bp', 0, 'mx', 0], ['clk', 0, 'mx', 1], ['mxB', 0, 'mx', 2], ['alm', 0, 'mx', 3],
+          ['mx', 0, 'sc', 0], ['sc', 0, 'sp', 0],
+        ],
+      };
+    })(),
 
     /* ---------- สัญญาณไฟคนข้ามถนนมีเสียง: ตัวจับเวลาแบบลำดับ + ประทับเวลา ---------- */
     {

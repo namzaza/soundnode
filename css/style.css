@@ -92,6 +92,9 @@ body.shell { margin: 0; overflow: hidden; background: #151518; }
 .pill { height: 28px; padding: 0 11px; border-radius: 6px; border: 1px solid #34343b; background: #232328; cursor: pointer; font-size: 11.5px; white-space: nowrap; transition: background .15s, border-color .15s; }
 .pill:hover { background: #2c2c33; border-color: #44444d; }
 .pill.ghost { background: transparent; color: var(--muted); }
+.pill.pwa { display: inline-flex; align-items: center; gap: 5px; color: #9fc0ff; border-color: #2f4a80; background: #1f2a40; }
+.pill.pwa:hover { background: #263556; border-color: #3d73e8; }
+.pill.pwa[hidden] { display: none; }
 .power { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; border-color: #4b5a1c; background: #2a3114; color: var(--c-source); }
 .power:hover { background: #333c18; border-color: #63772a; }
 .power .led { width: 7px; height: 7px; border-radius: 50%; background: #55555e; }
@@ -150,26 +153,54 @@ body.shell { margin: 0; overflow: hidden; background: #151518; }
 .lft .pc { font: 9.5px var(--mono); color: var(--dim); }
 .lchip { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #f0c860; background: #2a2618; border: 1px solid #4a4026; border-radius: 6px; padding: 2px 4px 2px 8px; }
 .lchip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 4px; }
-.lgroups { display: flex; flex-direction: column; gap: 4px; }
+.lgroups { display: flex; flex-direction: column; gap: 5px; }
 .lg[hidden] { display: none; }
-.lgh { width: 100%; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: #2a2a30; color: var(--text); cursor: pointer; font: inherit; font-size: 11.5px; text-align: left; }
-.lgh:hover { background: #313138; }
-.lg.open > .lgh { background: color-mix(in srgb, var(--c) 18%, #26262c); border-color: color-mix(in srgb, var(--c) 35%, transparent); }
+/* หมวดที่กางอยู่: พื้นเทาคลุมทั้งหัวหมวดและเนื้อหา */
+.lg { border-radius: 9px; transition: background .15s; }
+.lg.open { background: #2b2b31; box-shadow: inset 0 0 0 1px #34343c; padding-bottom: 5px; }
+.lgh { width: 100%; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid transparent; background: #34343a; color: var(--text); cursor: pointer; font: inherit; font-size: 11.5px; text-align: left; }
+.lgh:hover { background: #3b3b42; }
+.lg.open > .lgh { background: color-mix(in srgb, var(--c) 16%, #3a3630); border-color: color-mix(in srgb, var(--c) 28%, transparent); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .larr { width: 0; height: 0; border-left: 5px solid #c9c9d2; border-top: 4px solid transparent; border-bottom: 4px solid transparent; flex: none; transition: transform .15s; margin: 0 2px; }
 .lg.open > .lgh .larr, .pg.open > .pgh .larr { transform: rotate(90deg); }
 .lic { width: 18px; height: 18px; flex: none; display: grid; place-items: center; color: var(--c); }
 .lic svg { width: 16px; height: 16px; }
 .lgh .lnm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lcnt { font: 9.5px var(--mono); color: #b9b9c4; background: #1c1c21; border-radius: 9px; padding: 1px 7px; flex: none; }
-.lgb { display: none; padding: 3px 0 4px 10px; margin-left: 8px; border-left: 1.5px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.lgb { display: none; padding: 5px 5px 0; }
 .lg.open > .lgb { display: block; }
 .lgb [hidden] { display: none !important; }
 .lib.empty .lgroups::after { content: 'ไม่พบโหนดที่ค้นหา'; color: var(--dim); font-size: 11px; padding: 6px 4px; }
 .litem { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent; padding: 5px 8px; border-radius: 5px; cursor: pointer; font: inherit; font-size: 11.5px; color: var(--text); }
 .litem::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: var(--c); flex: none; }
 .litem:hover { background: #2a2a31; }
+/* ชั้นที่สอง: กลุ่มย่อยในหมวด (▸ • ชื่อ จำนวน) */
+.lsg { margin: 0 0 4px; border-radius: 7px; }
+.lsg[hidden] { display: none; }
+.lsg.open { background: #24242a; }
+.lsh { width: 100%; display: flex; align-items: center; gap: 7px; height: 29px; padding: 0 8px 0 7px; border-radius: 7px; border: 0; background: #38383f; color: var(--text); cursor: pointer; font: inherit; font-size: 11px; text-align: left; }
+.lsh:hover { background: #404048; }
+.lsg.open > .lsh { background: #3e3e46; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.lsh .lnm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lsh .larr { border-left-width: 4px; border-top-width: 3.5px; border-bottom-width: 3.5px; }
+.lsg.open > .lsh .larr { transform: rotate(90deg); }
+.ldot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: none; }
+.lsb { display: none; padding: 4px 4px 4px 14px; }
+.lsg.open > .lsb { display: flex; flex-direction: column; gap: 3px; }
+.lsb .litem { background: #2e2e34; border-radius: 6px; padding: 6px 9px; }
+.lsb .litem:hover { background: #3a3a41; }
+.lsb .litem::before { width: 6px; height: 6px; border-radius: 50%; }
+.lsb .pal { margin: 0; }
+/* แถบเลื่อนธีมมืดทั้งแอป (แทนแถบสีขาวของ Windows) */
+* { scrollbar-width: thin; scrollbar-color: #45454e transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #3e3e46; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #56565f; }
+::-webkit-scrollbar-corner { background: transparent; }
+.menu .lib .lsh { width: 100%; }
 /* เมนูคลิกขวาแบบคลังโหนด */
-.menu.libmenu { width: 290px; padding: 10px; background: #222227; border-radius: 12px; }
+.menu.libmenu { width: 300px; padding: 12px 8px 12px 12px; background: #222227; border-radius: 14px; scrollbar-gutter: stable; }
 .menu.libmenu .mtitle { font-size: 12px; padding: 0 2px 8px; margin-bottom: 8px; }
 .menu.libmenu > button.paste { margin-bottom: 6px; }
 .menu .lib button::before { display: none; }
@@ -245,6 +276,35 @@ body.shell { margin: 0; overflow: hidden; background: #151518; }
 .var .vx:hover { color: #f0584e; background: #2a1c1c; }
 .var .vr2 { display: grid; grid-template-columns: 38px 1fr 38px; gap: 6px; align-items: center; margin-top: 5px; }
 .var .vr2 .num { width: 38px; color: var(--dim); font-size: 9.5px; }
+/* แถวตัวแปรแบบตาราง: [ลำดับ] [ชื่อ] [ประเภท] ⚙ × / ค่า / ค่าในรายการทีละแถว */
+.var { background: #2a2f2a; border-color: #3a4239; padding: 6px; }
+.var .vix { width: 20px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 5px; background: #1d211d; font: 600 10.5px var(--mono); color: #d8e0d4; }
+.var .vn { height: 22px; background: #1d211d; border-color: #343c33; }
+.var .vt { flex: none; width: 84px; height: 24px; font-size: 10.5px; background-color: #1d211d; border-color: #343c33; }
+.var .vgear { flex: none; }
+.var .vrow { display: flex; align-items: center; gap: 5px; margin: 5px 0 0 25px; min-height: 24px; }
+.var .vr2:empty { display: none; }
+.var .vrow .tg { height: 22px; }
+.var .vval .num.vv { height: 22px; }
+.var .vval { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.var .vval .vv, .var .vval .txt { flex: 1; width: auto; min-width: 0; }
+.var .vr2 { margin-left: 25px; }
+.var .vcountbox { flex: 1; display: flex; align-items: center; gap: 5px; height: 24px; background: #1d211d; border: 1px solid #343c33; border-radius: 6px; padding: 0 3px 0 6px; }
+.var .vcount { width: 44px; height: 18px; background: transparent; border: 0; font: 600 11px var(--mono); color: var(--text); padding: 0; }
+.var .vcount:focus { outline: none; }
+.var .vunit { flex: 1; color: var(--dim); font-size: 10.5px; }
+.var .vplus { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 0; background: #4a5249; color: #fff; font-size: 14px; line-height: 1; cursor: pointer; padding: 0; }
+.var .vplus:hover { background: #5d6a5b; }
+.var .vfold { flex: none; border: 0; background: transparent; color: var(--dim); font-size: 10px; cursor: pointer; padding: 0 2px; }
+.var .vfold:hover { color: var(--text); }
+.var .vitems { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.var .vitems:empty { display: none; }
+.var .vitem { display: grid; grid-template-columns: 20px 18px 1fr; gap: 5px; align-items: center; }
+.var .vitem .vv { width: auto; min-width: 0; height: 22px; }
+.var .vid { font: 9.5px var(--mono); color: var(--dim); text-align: right; }
+.var .vdel { width: 20px; height: 22px; border: 0; border-radius: 5px; background: #1d211d; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.var .vdel svg { width: 13px; height: 13px; fill: none; stroke: #e0605a; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.var .vdel:hover { background: #3a1f1f; }
 .pal .ds { font-size: 10px; color: var(--dim); display: block; line-height: 1.3; }
 
 /* ---------------- Canvas ---------------- */
@@ -317,6 +377,14 @@ body.wiring-out .port.in:hover, body.wiring-in .port.out:hover { transform: scal
 body.wiring-out.wiring-v .port.v.in:hover, body.wiring-in.wiring-v .port.v.out:hover { transform: rotate(45deg) scale(1.7); background: #fff; border-color: #fff; }
 body.wiring-a .port.v, body.wiring-v .port.a { opacity: .25; }
 .prm .port.v { top: 7.5px; }
+/* ประเภทข้อมูล: สีตามประเภท (--pc) · รายการ = สี่เหลี่ยม · ค่าใดก็ได้ = เส้นประ */
+.port.v[data-t] { border-color: var(--pc); }
+.port.v[data-t]:hover, .port.v[data-t].live { background: var(--pc); }
+.port.v.lst { transform: none; border-radius: 1px; width: 8px; height: 8px; border-width: 2px; }
+.port.v.lst:hover { transform: scale(1.4); }
+.port.v.wild { border-style: dashed; }
+body.wiring-v .port.v.conv { opacity: .3; }
+.wg.bad .wire { stroke-dasharray: 5 4; opacity: .9; }
 .row .vo { color: var(--c); opacity: .85; }
 
 .prm { position: relative; display: grid; grid-template-columns: 62px 1fr 50px; align-items: center; gap: 6px; padding: 0 10px 0 12px; height: 23px; }
@@ -667,3 +735,125 @@ body.recording #dock .export .recdot { display: block; animation: recblink 1s in
   #wm b { font-size: 34px; }
   #hint { display: none; }
 }
+
+/* ================= กลุ่มควบคุม UI: จอ (ใช้ร่วมกัน) ================= */
+.uiscreen { position: absolute; inset: 0; overflow: hidden; background: #0d0d10; }
+.uistage { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.08); }
+.uinone { position: absolute; inset: 0; display: grid; place-items: center; padding: 40px; text-align: center; color: #9a9aa6; font-size: 34px; line-height: 1.5; }
+.uic { position: absolute; display: flex; box-sizing: border-box; padding: 6px 12px; overflow: hidden; user-select: none; font-family: "IBM Plex Sans Thai", Inter, sans-serif; line-height: 1.3; white-space: pre-wrap; word-break: break-word; }
+.uic .tx { pointer-events: none; }
+.uic.k-panel { padding: 0; }
+.uic.k-bar { padding: 0; align-items: center; justify-content: center; }
+.uic.k-bar .fill { position: absolute; left: 0; top: 0; bottom: 0; }
+.uic.k-bar .bt { position: relative; font: 600 13px "JetBrains Mono", monospace; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+.uic.k-icon { padding: 0; }
+.uic.k-icon img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.uic kbd { position: absolute; right: 8px; bottom: 6px; font: 600 11px "JetBrains Mono", monospace; color: #fff; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.35); border-radius: 4px; padding: 0 5px; }
+.uic.press { cursor: pointer; transition: transform .08s, filter .15s; }
+.uic.press:hover { filter: brightness(1.2); }
+.uic.press:active, .uic.hit { animation: uihit .28s ease-out; }
+@keyframes uihit { 0% { transform: scale(.94); filter: brightness(1.6); } 100% { transform: scale(1); filter: none; } }
+
+/* จอ UI ลอยในตัวแก้ไขกราฟ */
+.uiwin { position: absolute; right: 16px; top: 16px; z-index: 40; width: 420px; height: 268px; min-width: 240px; min-height: 160px; resize: both; overflow: hidden; display: flex; flex-direction: column; background: #1c1c21; border: 1px solid #3a3a43; border-radius: 10px; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+.uiwin[hidden] { display: none; }
+.uiwh { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 11px; cursor: move; background: #26262c; border-bottom: 1px solid #34343c; flex: none; }
+.uiwh b { font-size: 11.5px; font-weight: 600; }
+.uiwl { flex: 1; min-width: 0; font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uiwh button { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: #b9b9c4; cursor: pointer; font-size: 13px; padding: 0; }
+.uiwh button:hover { background: #34343c; color: #fff; }
+.uiwb { position: relative; flex: 1; min-height: 0; }
+.uiwb .uinone { font-size: 13px; color: var(--muted); padding: 12px; }
+.uiwb .uiscreen .uinone { position: static; height: 100%; }
+
+/* ปุ่ม + บนแถบแท็บ: เลือกชนิดไฟล์ */
+.ftmenu { position: fixed; z-index: 200; width: 280px; padding: 6px; border-radius: 10px; background: #222227; border: 1px solid #3a3a43; box-shadow: 0 14px 40px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 3px; }
+.ftmenu button { display: flex; gap: 10px; align-items: flex-start; text-align: left; border: 0; border-radius: 7px; background: transparent; color: var(--text); padding: 8px 9px; cursor: pointer; font: inherit; }
+.ftmenu button:hover { background: #2f2f36; }
+.ftmenu i { width: 22px; height: 22px; flex: none; border-radius: 6px; margin-top: 1px; }
+.ftmenu i.g { background: linear-gradient(135deg, #e8568c, #a6d34a); }
+.ftmenu i.u { background: #2d6cdf; box-shadow: inset 0 0 0 4px #1d4fb0; }
+.ftmenu b { display: block; font-size: 12px; font-weight: 600; }
+.ftmenu em { display: block; font-style: normal; font-size: 10.5px; color: var(--dim); margin-top: 2px; line-height: 1.4; }
+.ftab.ui .ftn::before { content: "UI"; font: 700 8.5px var(--mono); color: #9cc0ff; border: 1px solid #3d5e9a; border-radius: 3px; padding: 0 3px; margin-right: 5px; vertical-align: 1px; }
+/* กรอบเปิดไม่ขึ้น: คำอธิบายแทนหน้าว่าง */
+#fwarn { position: fixed; inset: 48px 0 0; z-index: 5; display: grid; place-items: center; background: rgba(21,21,24,.92); font-family: "IBM Plex Sans Thai", Inter, sans-serif; color: #e7e7ec; }
+#fwarn > div { max-width: 520px; padding: 22px 24px; border-radius: 12px; background: #222227; border: 1px solid #3a3a43; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+#fwarn b { font-size: 15px; }
+#fwarn p { color: #b9b9c4; font-size: 13px; line-height: 1.7; margin: 10px 0 16px; }
+#fwarn code { font-family: "JetBrains Mono", monospace; font-size: 12px; background: #141417; padding: 1px 5px; border-radius: 4px; color: #c8e04c; }
+#fwarn button { height: 30px; padding: 0 14px; border-radius: 6px; border: 1px solid #3a3a43; background: #2d2d34; color: #fff; cursor: pointer; font: inherit; }
+/* ===== Exported app (player): UI screen only, graph runs hidden ===== */
+body.snplayer { margin: 0; height: 100vh; overflow: hidden; font-family: "IBM Plex Sans Thai", Inter, system-ui, sans-serif; color: #e7e7ec; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.plroot { position: fixed; inset: 0; display: grid; place-items: center; }
+.plwin { position: relative; display: flex; flex-direction: column; }
+.plhost { position: relative; overflow: hidden; }
+.plhost .uiscreen { position: absolute; inset: 0; }
+body.m-window:not(.m-fillauto):not(.fsnow) .plwin { border-radius: 12px; overflow: hidden; background: #000; box-shadow: 0 24px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.08); }
+.plbar { height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; background: #1f1f24; border-bottom: 1px solid #2c2c33; }
+.plbar .plt { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plbar button, .plfs { width: 28px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: #b9b9c4; cursor: pointer; }
+.plbar button:hover, .plfs:hover { background: rgba(255,255,255,.1); color: #fff; }
+/* fill page / full screen / small screen: the screen fills the whole page */
+body.m-fill .plwin, body.m-full .plwin, body.m-fillauto .plwin, body.fsnow .plwin { position: fixed; inset: 0; width: auto !important; }
+body.m-fill .plhost, body.m-full .plhost, body.m-fillauto .plhost, body.fsnow .plhost { flex: 1; height: auto !important; }
+body.m-fillauto .plbar, body.fsnow .plbar { display: none; }
+.plfs { position: fixed; right: 10px; top: 10px; z-index: 5; background: rgba(0,0,0,.35); opacity: 0; transition: opacity .2s; }
+body.snplayer:hover .plfs { opacity: .85; }
+.plstart { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: rgba(10,10,12,.72); backdrop-filter: blur(6px); }
+.plstart > div { display: grid; gap: 18px; justify-items: center; text-align: center; padding: 24px; }
+.plstart b { font-size: clamp(18px, 3vw, 28px); font-weight: 600; }
+.plstart button { height: 48px; padding: 0 28px; border-radius: 24px; border: 0; background: #3d73e8; color: #fff; font: 600 16px "IBM Plex Sans Thai", Inter, sans-serif; cursor: pointer; box-shadow: 0 8px 24px rgba(61,115,232,.4); }
+.plstart button:hover { background: #4f83f2; }
+.plback iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+
+/* ===== Export-as-app dialog (in the editor) ===== */
+#xapp { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(10,10,12,.6); font: 13px/1.5 "IBM Plex Sans Thai", Inter, sans-serif; color: #e7e7ec; }
+#xapp .xbox { width: min(520px, 94vw); max-height: 92vh; overflow: auto; background: #222227; border: 1px solid #3a3a43; border-radius: 12px; box-shadow: 0 20px 50px rgba(0,0,0,.55); }
+#xapp .xh { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid #33333b; font-size: 15px; font-weight: 600; }
+#xapp .xh span { flex: 1; }
+#xapp .xb { padding: 14px 18px; display: grid; gap: 12px; }
+#xapp label.xr { display: grid; gap: 5px; }
+#xapp .xr > span { color: #b9b9c4; font-size: 12px; }
+#xapp input[type=text], #xapp select { height: 32px; padding: 0 10px; border-radius: 7px; border: 1px solid #3a3a43; background: #18181c; color: #fff; font: inherit; }
+#xapp .xmodes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#xapp .xmodes button { padding: 10px 6px; border-radius: 9px; border: 1px solid #3a3a43; background: #1b1b20; color: #cfcfd8; cursor: pointer; font: inherit; display: grid; gap: 6px; justify-items: center; }
+#xapp .xmodes button i { display: block; width: 54px; height: 34px; border-radius: 4px; background: #2d2d35; position: relative; }
+#xapp .xmodes button i::after { content: ""; position: absolute; background: #3d73e8; border-radius: 2px; }
+#xapp .xmodes [data-m=window] i::after { inset: 7px 9px; }
+#xapp .xmodes [data-m=fill] i::after { inset: 3px; }
+#xapp .xmodes [data-m=full] i::after { inset: 0; border-radius: 4px; }
+#xapp .xmodes button.on { border-color: #3d73e8; background: #1f2a40; color: #fff; }
+#xapp .xchk { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+#xapp .xnote { color: #9a9aa6; font-size: 11.5px; line-height: 1.6; }
+#xapp .xf { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid #33333b; }
+#xapp .xf button { height: 34px; padding: 0 16px; border-radius: 8px; border: 1px solid #3a3a43; background: #2d2d34; color: #fff; cursor: pointer; font: inherit; }
+#xapp .xf .go { background: #3d73e8; border-color: #3d73e8; font-weight: 600; }
+#xapp .xf .go:disabled { opacity: .6; cursor: wait; }
+/* ===== Exported app: test-mode panel ===== */
+.pldbg { position: fixed; right: 12px; top: 12px; z-index: 30; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex; flex-direction: column; background: rgba(24,24,28,.94); border: 1px solid #3a3a43; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.5); font: 12px/1.5 "IBM Plex Sans Thai", Inter, system-ui, sans-serif; color: #e7e7ec; backdrop-filter: blur(6px); }
+.pldbg .pdh { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 12px; border-bottom: 1px solid #33333b; cursor: default; }
+.pldbg .pdh b { flex: 1; font-size: 12.5px; color: #f0c27a; }
+.pldbg .pdh button { width: 26px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: #b9b9c4; cursor: pointer; font-size: 13px; }
+.pldbg .pdh button:hover { background: rgba(255,255,255,.1); color: #fff; }
+.pldbg .pds { padding: 6px 12px; border-bottom: 1px solid #2c2c33; display: grid; gap: 2px; }
+.pldbg .pds em { font-style: normal; color: #8a8a95; }
+.pldbg .pdl { flex: 1; min-height: 60px; max-height: 46vh; overflow-y: auto; padding: 4px 0; font-size: 11.5px; }
+.pldbg .pr { display: grid; grid-template-columns: 62px 1fr; gap: 6px; padding: 2px 12px; }
+.pldbg .pr i { font-style: normal; color: #6f6f7a; font-family: "JetBrains Mono", monospace; font-size: 10.5px; padding-top: 1px; }
+.pldbg .pr.press span { color: #9fc0ff; }
+.pldbg .pr.err span { color: #ff8a80; }
+.pldbg .pdn { padding: 5px 12px 7px; color: #6f6f7a; font-size: 10.5px; border-top: 1px solid #2c2c33; }
+.pldbg.min { width: auto; }
+.pldbg.min .pds, .pldbg.min .pdl, .pldbg.min .pdn { display: none; }
+#xapp .xf .test { margin-right: auto; color: #f0c27a; border-color: #5a4526; background: #2e2618; }
+/* ===== Test as app (overlay over the editor) ===== */
+#xtest { position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; background: #0c0c0e; font: 12.5px/1.5 "IBM Plex Sans Thai", Inter, sans-serif; color: #e7e7ec; }
+#xtest .xth { height: 38px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px; background: #1f2a20; border-bottom: 1px solid #2f5a3c; }
+#xtest .xth b { color: #9fe0b0; white-space: nowrap; }
+#xtest .xth span { flex: 1; min-width: 0; color: #8fae98; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#xtest .xth button { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid #2f5a3c; background: #22382a; color: #e7e7ec; cursor: pointer; font: inherit; white-space: nowrap; }
+#xtest .xth button:hover { border-color: #4caf72; background: #2a4634; }
+#xtest .xtb { flex: 1; position: relative; }
+#xtest .xtb iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+#xtest .xtw { position: absolute; inset: 0; display: grid; place-items: center; color: #8a8a95; }

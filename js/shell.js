@@ -1,7 +1,7 @@
 /* SoundNode — ตัวจัดการแท็บและโปรเจกต์
  * แต่ละไฟล์ (แท็บ) ทำงานในกรอบ iframe ของตัวเอง → รันหลายไฟล์พร้อมกันได้ เสียงแยกกัน
  * index.html (ไม่มี ?embed=) = ตัวจัดการ · index.html?embed=<id> = ตัวแก้ไขกราฟหนึ่งไฟล์
- * โปรเจกต์ = ทุกแท็บ + ไฟล์เสียงที่ใช้ รวมเป็นไฟล์ .snproj.json ไฟล์เดียว
+ * โปรเจกต์ = ทุกแท็บ + ไฟล์เสียงที่ใช้ รวมเป็นไฟล์ .snproj ไฟล์เดียว (รูปแบบไฟล์: js/snfile.js)
  */
 (() => {
   'use strict';
@@ -24,7 +24,7 @@
   /* ---------- โหลดแท็บที่เปิดค้างไว้ (ย้ายข้อมูลจากรุ่นก่อนให้อัตโนมัติ) ---------- */
   const saved = ls.get(TABS_KEY);
   if (saved && Array.isArray(saved.list) && saved.list.length) {
-    S.list = saved.list.map((d) => ({ id: d.id, name: d.name || 'ไฟล์', named: !!d.named }));
+    S.list = saved.list.map((d) => ({ id: d.id, kind: d.kind === 'ui' ? 'ui' : 'graph', name: d.name || 'ไฟล์', named: !!d.named }));
     S.cur = saved.cur; if (saved.project) S.project = saved.project;
     if (Array.isArray(saved.signals)) S.signals = saved.signals;
   } else {
@@ -54,11 +54,28 @@
     f = document.createElement('iframe');
     f.allow = 'autoplay; microphone';
     f.title = (byId(id) || {}).name || 'SoundNode';
-    f.src = location.pathname + '?embed=' + encodeURIComponent(id) + (firstPreset ? '&preset=' + encodeURIComponent(firstPreset) : '');
+    // ไฟล์กราฟ → index.html · ไฟล์ “การจัดการ กลุ่มควบคุม UI” → ui.html
+    f.src = location.pathname.replace(/[^/]*$/, (byId(id) || {}).kind === 'ui' ? 'ui.html' : 'index.html') + '?embed=' + encodeURIComponent(id) + (firstPreset ? '&preset=' + encodeURIComponent(firstPreset) : '');
     firstPreset = null;
-    f.addEventListener('load', () => { if (id === S.cur) focusCur(); renderAll(); });
+    f.addEventListener('load', () => { f._loaded = true; checkFrame(id, f); if (id === S.cur) focusCur(); renderAll(); });
     host.appendChild(f); S.frames.set(id, f);
     return f;
+  }
+  /* กรอบเปิดไม่ขึ้น (ไม่พบ ui.html / เปิดแบบ file:// / แคชเก่า) → แสดงคำอธิบายแทนหน้าว่าง */
+  function checkFrame(id, f) {
+    const old = document.getElementById('fwarn'); if (old) old.remove();
+    let ok = false, why = '';
+    try { const w = f.contentWindow; ok = !!(w && w.SoundNode); if (!ok) why = 'missing'; } catch (e) { why = 'blocked'; }
+    if (ok || id !== S.cur) return;
+    const d = byId(id) || {}, ui = d.kind === 'ui';
+    const box = document.createElement('div'); box.id = 'fwarn';
+    box.innerHTML = `<div><b>เปิด “${String(d.name || 'ไฟล์').replace(/[<>&]/g, '')}” ไม่ได้</b>
+      <p>${why === 'blocked'
+        ? 'เบราว์เซอร์ไม่อนุญาตให้แท็บคุยกันเมื่อเปิดไฟล์แบบ file:// — เปิดผ่านเซิร์ฟเวอร์ในเครื่อง เช่น <code>python -m http.server 5173</code> แล้วเข้า http://localhost:5173 หรือใช้เว็บที่อัปโหลดแล้ว'
+        : `ไม่พบหน้า <code>${ui ? 'ui.html' : 'index.html'}</code> หรือสคริปต์ที่ต้องใช้ — ตรวจว่าอัปโหลดไฟล์ครบ${ui ? ' (ui.html, css/ui.css, js/ui-runtime.js, js/ui-editor.js)' : ''} แล้วกด Ctrl+F5 เพื่อล้างแคช`}</p>
+      <button>ลองใหม่</button></div>`;
+    box.querySelector('button').addEventListener('click', () => { box.remove(); f.src = f.src; });
+    document.body.appendChild(box);
   }
   const win = (id) => { try { const f = S.frames.get(id); return f && f.contentWindow; } catch (e) { return null; } };
   const app = (id) => { const w = win(id); return w && w.SoundNode; };
@@ -69,7 +86,9 @@
   }
   function show(id) {
     if (!byId(id)) return;
-    S.cur = id; frameFor(id);
+    S.cur = id; const fr = frameFor(id);
+    const wbox = document.getElementById('fwarn'); if (wbox) wbox.remove();
+    if (fr._loaded) checkFrame(id, fr);              // กรอบที่โหลดแล้ว: ตรวจซ้ำตอนสลับมา (กรอบใหม่ตรวจตอนโหลดเสร็จ)
     for (const [k, f] of S.frames) f.classList.toggle('on', k === id);
     persist(); renderAll(); focusCur();
     const a = app(id); if (a && a.wake) a.wake();
@@ -79,6 +98,13 @@
     try { const a = app(id); a && a.shutdown && a.shutdown(); } catch (e) {}
     f.remove(); S.frames.delete(id); S.live.delete(id);
   }
+  /* ---------- กลุ่มควบคุม UI ---------- */
+  const UIK = window.SN_UI;
+  const UI = { doc: null, rt: null };
+  const uiTab = () => S.list.find((d) => d.kind === 'ui');
+  function uiDocNow() { const t = uiTab(); if (!t) return null; if (!UI.doc) UI.doc = UIK.normDoc(ls.get(DOC(t.id))); return UI.doc; }
+  function uiRtNow() { const d = uiDocNow(); if (!d) return null; if (!UI.rt) UI.rt = UIK.initRt(d); return UI.rt; }
+  function uiNotify(what, data) { for (const id of S.frames.keys()) { try { const w = win(id); w && w.SN_onUi && w.SN_onUi(what, data); } catch (e) {} } }
   function nextName(base) { let k = 1; while (S.list.some((d) => d.name === base + ' ' + k)) k++; return base + ' ' + k; }
 
   /* ---------- ฐานข้อมูลไฟล์เสียง (ที่เดียวกับ AudioStore ใน nodes.js) ---------- */
@@ -88,14 +114,10 @@
   const idbDo = async (mode, fn) => { const d = await idb(); if (!d) return null; return new Promise((res) => { try { const t = d.transaction('files', mode), q = fn(t.objectStore('files')); t.oncomplete = () => res(q && q.result); t.onerror = () => res(null); } catch (e) { res(null); } }); };
   const toDataURL = (bytes) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(null); r.readAsDataURL(new Blob([bytes])); });
 
-  function download(blob, name) {
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  }
 
   /* ---------- ส่วนที่กรอบแต่ละแท็บเรียกใช้ ---------- */
   window.SN_SHELL = {
-    tabs: () => S.list.map((d) => ({ id: d.id, name: d.name, named: d.named, cur: d.id === S.cur, loaded: S.frames.has(d.id), live: !!S.live.get(d.id) })),
+    tabs: () => S.list.map((d) => ({ id: d.id, kind: d.kind || 'graph', name: d.name, named: d.named, cur: d.id === S.cur, loaded: S.frames.has(d.id), live: !!S.live.get(d.id) })),
     get: (id) => byId(id),
     get project() { return S.project; },
     /* สัญญาณของโปรเจกต์: นิยามเก็บที่นี่ที่เดียว ทุกกรอบอ่านร่วมกัน · ส่งสัญญาณ = กระจายไปทุกไฟล์ที่เปิดอยู่ */
@@ -114,13 +136,46 @@
     },
     report(id, live) { if (S.live.get(id) === live) return; S.live.set(id, live); renderAll(); },
     switchTo(id) { if (id !== S.cur) show(id); },
-    newDoc(name, data) {
+    newDoc(name, data, kind) {
       const id = newId();
       ls.set(DOC(id), data || BLANK());
-      S.list.push({ id, name: name || nextName('ไฟล์ใหม่'), named: !!name });
+      S.list.push({ id, kind: kind === 'ui' ? 'ui' : 'graph', name: name || nextName('ไฟล์ใหม่'), named: !!name });
       show(id);
       return id;
     },
+    // ไฟล์ “การจัดการ กลุ่มควบคุม UI” มีได้ไฟล์เดียวต่อโปรเจกต์ (ทุกไฟล์กราฟควบคุมหน้าจอเดียวกัน)
+    newUiDoc() {
+      const t = uiTab(); if (t) { show(t.id); return t.id; }
+      UI.doc = null; UI.rt = null;
+      return window.SN_SHELL.newDoc('การจัดการ กลุ่มควบคุม UI', UIK.blankDoc(), 'ui');
+    },
+
+    /* ---------- กลุ่มควบคุม UI: นิยาม (จากไฟล์ UI) + สถานะขณะทำงาน (ใช้ร่วมกันทุกไฟล์) ---------- */
+    uiDoc: () => uiDocNow(),
+    uiRt: () => uiRtNow(),
+    uiChanged(doc) {                                  // หน้าแก้ไข UI บันทึก → อัปเดตทุกจอ/โหนด
+      const t = uiTab(); if (!t) return;
+      UI.doc = UIK.normDoc(JSON.parse(JSON.stringify(doc))); ls.set(DOC(t.id), UI.doc);
+      if (UI.rt) UIK.syncRt(UI.doc, UI.rt);
+      uiNotify('doc');
+    },
+    uiPress(idx, setIdx) {                            // กดปุ่มบนจอ UI → อีเวนต์ “เมื่อกลุ่มควบคุม UI เกิดผล” ในทุกไฟล์กราฟ
+      const data = { ctrl: +idx, set: +setIdx || 0 };
+      for (const id of S.frames.keys()) { try { const a = app(id); if (a && a.receiveUi) a.receiveUi(data); } catch (e) {} }
+      uiNotify('press', data);
+    },
+    uiKey(key) {                                      // ปุ่มลัดแป้นพิมพ์ของปุ่มบนจอ (ทำงานแม้สถานะ “ซ่อน”)
+      const d = uiDocNow(), rt = uiRtNow(); if (!d || !rt || !key) return false;
+      const k = String(key).toUpperCase(); let hit = false;
+      UIK.liveList(d, rt).forEach(({ c, set, st }) => { if (c.kind === 'button' && st !== 'off' && c.key && String(c.key).toUpperCase() === k) { hit = true; window.SN_SHELL.uiPress(c.idx, set.idx); } });
+      return hit;
+    },
+    uiSet(idx, st) { const d = uiDocNow(), rt = uiRtNow(); if (!d || !UIK.find(d, idx)) return false; rt.st[+idx] = st; uiNotify('rt'); return true; },
+    uiActivate(idx, on) { const d = uiDocNow(), rt = uiRtNow(), f = d && UIK.find(d, idx); if (!f || !f.lib || f.c) return false; rt.act[+idx] = !!on; uiNotify('rt'); return true; },
+    uiText(idx, txt) { const d = uiDocNow(), rt = uiRtNow(), f = d && UIK.find(d, idx); if (!f || !f.c) return false; rt.txt[+idx] = String(txt); uiNotify('rt'); return true; },
+    uiValue(idx, v) { const d = uiDocNow(), rt = uiRtNow(), f = d && UIK.find(d, idx); if (!f || !f.c) return false; rt.val[+idx] = +v || 0; uiNotify('rt'); return true; },
+    uiLayout(idx) { const d = uiDocNow(), rt = uiRtNow(); if (!d || !d.layouts.some((L) => L.idx === +idx)) return false; rt.layout = +idx; rt.act = {}; UIK.syncRt(d, rt); uiNotify('rt'); return true; },
+    uiReset() { const d = uiDocNow(); UI.rt = d ? UIK.initRt(d) : null; uiNotify('rt'); },
     rename(id, name, named) {
       const d = byId(id); if (!d || !name) return;
       if (!named && d.named) return;                   // ชื่อที่ตั้งเองไม่ถูกแทนด้วยชื่อการทดลอง
@@ -136,6 +191,7 @@
       // ปิดในรอบถัดไป: ปุ่ม × อยู่ในกรอบที่กำลังจะถูกลบ
       setTimeout(() => {
         shut(id); ls.del(DOC(id)); S.list.splice(i, 1);
+        if (d.kind === 'ui') { UI.doc = null; UI.rt = null; uiNotify('doc'); }
         if (!S.list.length) { window.SN_SHELL.newDoc(); return; }
         if (id === S.cur) show(S.list[Math.min(i, S.list.length - 1)].id); else { persist(); renderAll(); }
       }, 0);
@@ -145,10 +201,18 @@
     async saveProject() {
       let nm = prompt('ชื่อโปรเจกต์', S.project); if (nm == null) return null;
       nm = nm.trim() || S.project; S.project = nm; persist();
+      const proj = await window.SN_SHELL.collect(true);
+      const fname = await window.SN_FILE.save(proj, 'project', nm);   // .snproj (เลขฐานสองแบบบีบอัด)
+      renderAll();
+      return { file: fname, files: proj.files.length, audio: Object.keys(proj.audio).length };
+    },
+    // รวบรวมทั้งโปรเจกต์ (ทุกแท็บ + ไฟล์เสียงที่กราฟอ้างถึง) — ใช้ทั้งบันทึกโปรเจกต์และส่งออกเป็นแอป
+    async collect(clean) {
+      const nm = S.project;
       const files = S.list.map((d) => {
         let data = null;
-        try { const a = app(d.id); if (a && a.serialize) { data = a.serialize(); a.markClean && a.markClean(); } } catch (e) {}
-        return { name: d.name, named: d.named, data: data || ls.get(DOC(d.id)) || BLANK() };
+        try { const a = app(d.id); if (a && a.serialize) { data = a.serialize(); if (clean && a.markClean) a.markClean(); } } catch (e) {}
+        return { name: d.name, named: d.named, kind: d.kind || 'graph', data: data || ls.get(DOC(d.id)) || (d.kind === 'ui' ? UIK.blankDoc() : BLANK()) };
       });
       const text = JSON.stringify(files), audio = {};
       const keys = (await idbDo('readonly', (s) => s.getAllKeys())) || [];
@@ -159,11 +223,50 @@
         const bytes = await idbDo('readonly', (s) => s.get(k));
         if (bytes) audio[k] = await toDataURL(bytes);
       }
-      const proj = { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: S.list.findIndex((d) => d.id === S.cur), signals: S.signals, files, audio };
-      const fname = nm.replace(/[\\/:*?"<>|]+/g, '-').trim() + '.snproj.json';
-      download(new Blob([JSON.stringify(proj)], { type: 'application/json' }), fname);
-      renderAll();
-      return { file: fname, files: files.length, audio: Object.keys(audio).length };
+      return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: S.list.findIndex((d) => d.id === S.cur), signals: S.signals, files, audio };
+    },
+    toDataURL,
+    /* เปิดไฟล์จากเครื่อง (.snode / .snproj / .snui / .json) — ใช้ตอนดับเบิลคลิกไฟล์ในแอปที่ติดตั้งแล้ว */
+    async openFile(file) {
+      const { data, kind } = await window.SN_FILE.decode(file);
+      if (kind === 'project') return window.SN_SHELL.importProject(data);
+      if (kind === 'ui') return window.SN_SHELL.importUi(data);
+      if (!data || !Array.isArray(data.nodes)) throw new Error('bad');
+      return window.SN_SHELL.newDoc(window.SN_FILE.baseOf(file.name), data);
+    },
+    /* ไฟล์ UI แยก (.snui): บันทึก / เปิด (แทนที่ไฟล์ UI เดิม เพราะมีได้ไฟล์เดียวต่อโปรเจกต์) */
+    async exportUi() {
+      const d = uiDocNow(); if (!d) return null;
+      const t = uiTab(); try { const a = t && app(t.id); if (a && a.flush) a.flush(); } catch (e) {}
+      return window.SN_FILE.save(uiDocNow(), 'ui', (S.project || 'SoundNode') + ' - UI');
+    },
+    importUi(data) {
+      if (!data || data.kind !== 'ui') return false;
+      const doc = UIK.normDoc(data), t = uiTab();
+      if (!t) { UI.doc = null; UI.rt = null; window.SN_SHELL.newDoc('การจัดการ กลุ่มควบคุม UI', doc, 'ui'); return true; }
+      if (!confirm('เปิดไฟล์ UI นี้แทนที่ “การจัดการ กลุ่มควบคุม UI” ที่มีอยู่ไหม?\n(มีไฟล์ UI ได้ไฟล์เดียวต่อโปรเจกต์)')) return false;
+      ls.set(DOC(t.id), doc); UI.doc = doc; UI.rt = UIK.initRt(doc);
+      const f = S.frames.get(t.id); if (f) { f._loaded = false; f.src = f.src; }
+      uiNotify('doc'); show(t.id);
+      return true;
+    },
+    /* การทดลองสำเร็จรูปที่มีจอ UI ของตัวเอง: สร้างแท็บ UI (ไม่สลับไปแท็บนั้น) หรือแทนที่ไฟล์ UI เดิมเมื่อผู้ใช้ตกลง */
+    presetUi(data, title) {
+      if (!data || data.kind !== 'ui') return false;
+      const doc = UIK.normDoc(JSON.parse(JSON.stringify(data))), t = uiTab();
+      if (!t) {
+        const id = newId(); ls.set(DOC(id), doc);
+        S.list.push({ id, kind: 'ui', name: 'การจัดการ กลุ่มควบคุม UI', named: true });
+        UI.doc = doc; UI.rt = UIK.initRt(doc);
+        persist(); renderAll(); uiNotify('doc');
+        return true;
+      }
+      const same = JSON.stringify(uiDocNow()) === JSON.stringify(doc);
+      if (!same && !confirm(`การทดลอง “${title || ''}” มีจอ UI ของตัวเอง\nแทนที่ไฟล์ “การจัดการ กลุ่มควบคุม UI” ที่มีอยู่ไหม?\n(ไม่แทนที่ = โหลดเฉพาะกราฟ โหนดคุม UI จะหาดัชนีไม่พบ)`)) return false;
+      ls.set(DOC(t.id), doc); UI.doc = doc; UI.rt = UIK.initRt(doc);
+      const f = S.frames.get(t.id); if (f && !same) { f._loaded = false; f.src = f.src; }
+      uiNotify('doc');
+      return true;
     },
     importProject(p) {
       if (!p || p.kind !== 'project' || !Array.isArray(p.files) || !p.files.length) return false;
@@ -174,7 +277,11 @@
         }
         for (const id of [...S.frames.keys()]) shut(id);
         S.list.forEach((d) => ls.del(DOC(d.id)));
-        S.list = p.files.map((f, i) => { const id = newId() + i; ls.set(DOC(id), f.data && Array.isArray(f.data.nodes) ? f.data : BLANK()); return { id, name: f.name || 'ไฟล์ ' + (i + 1), named: f.named !== false }; });
+        UI.doc = null; UI.rt = null;
+        S.list = p.files.map((f, i) => {
+          const id = newId() + i, ui = f.kind === 'ui' || !!(f.data && f.data.kind === 'ui');
+          ls.set(DOC(id), ui ? UIK.normDoc(f.data) : f.data && Array.isArray(f.data.nodes) ? f.data : BLANK());
+          return { id, kind: ui ? 'ui' : 'graph', name: f.name || 'ไฟล์ ' + (i + 1), named: f.named !== false }; });
         S.project = p.name || S.project;
         S.signals = Array.isArray(p.signals) ? p.signals : [];   // ไฟล์ในโปรเจกต์จะเพิ่มนิยามที่ขาดเองตอนเปิด
         show(S.list[clamp(p.cur | 0, 0, S.list.length - 1)].id);
@@ -184,4 +291,5 @@
   };
 
   show(S.cur);
+  if (QS.get('open') === 'ui') { window.SN_SHELL.newUiDoc(); try { history.replaceState(null, '', location.pathname); } catch (e) {} }
 })();

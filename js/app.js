@@ -7,7 +7,8 @@
   if (window.SN_IS_SHELL) return;               // หน้านี้เป็นตัวจัดการแท็บ (js/shell.js) — ตัวแก้ไขกราฟอยู่ในกรอบ
 
   // อยู่ในกรอบของตัวจัดการแท็บ → แต่ละไฟล์ทำงานแยกกัน (เสียง ตัวแปร ตัวจับเวลา ของตัวเอง)
-  const DOC_ID = new URLSearchParams(location.search).get('embed');
+  // SN_EMBED = กรอบในแอปที่ส่งออก (ไฟล์ .html เดี่ยว — ไม่มี ?embed= ใน URL)
+  const DOC_ID = window.SN_EMBED || new URLSearchParams(location.search).get('embed');
   let SH = null;
   try { SH = DOC_ID && window.parent !== window && window.parent.SN_SHELL ? window.parent.SN_SHELL : null; } catch (e) { SH = null; }
   const DOC_KEY = (id) => 'soundnode.doc.' + id;
@@ -25,6 +26,16 @@
   const hasPort = (d) => !!d.port;
   const EXEC_COL = '#ececf2';
   const nowMs = () => performance.now();
+  // ประเภทข้อมูลของพอร์ต ◆ (นิยามใน js/nodes/core.js)
+  const TYPES = window.SN_TYPES, canFlow = window.SN_canFlow, paramType = window.SN_paramType, toType = window.SN_toType;
+  const typeName = (t) => (TYPES[t] || TYPES.any).name;
+  const typeColor = (t) => (TYPES[t] || TYPES.any).color;
+  const isListT = (t) => !!(TYPES[t] && TYPES[t].list);
+  const elemOf = (t) => (TYPES[t] && TYPES[t].list) || 'any';
+  // ช่องสัญญาณเข้า/ออกของเส้นดำเนินการ: xi, xi1, xi2 … (โหนดส่วนใหญ่มีจุดเข้าเดียว)
+  const xinsOf = (def) => (def.exec ? def.exec.ins || (def.exec.in ? [''] : []) : []);
+  const xinPort = (i) => (i ? 'xi' + i : 'xi');
+  const xoutsOf = (n) => { const def = DEFS[n.type]; return def.xouts ? def.xouts(n) : def.exec ? def.exec.outs : []; };
 
   /* ================= เสียงหลัก ================= */
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -40,7 +51,13 @@
   const state = { nodes: new Map(), conns: [], vars: [], view: { x: 60, y: 60, k: 1 }, sel: new Set(), preset: null, uid: 1, flow: true };
   const uid = (p) => p + (state.uid++).toString(36);
   const bumpUid = (id) => { const m = /^[nc]([0-9a-z]+)$/.exec(id); if (m) state.uid = Math.max(state.uid, parseInt(m[1], 36) + 1); };
-  const env = { master, toast, vars: () => state.vars, locals: new Map(), setVar, addVar, listOf, listEdit, signal, sigDef, fire, later, log: (...a) => log(...a), pulling: false };
+  const env = { master, toast, vars: () => state.vars, locals: new Map(), setVar, addVar, listOf, listEdit, signal, sigDef, fire, later, log: (...a) => log(...a), pulling: false,
+    emit: (kind, data) => { busEvents.push({ kind, data }); },
+    fireNow: (n, out) => fireNow(n, out),
+    varType: (name) => { const v = state.vars.find((x) => x.name === name); return v ? v.type : null; },
+    srcType: (n, key) => srcType(n, key),
+    setParam: (n, k, v) => { setParam(n, k, v, true); if (n.ctl[k]) n.ctl[k](v); },
+    nodes: () => state.nodes };
   let varsDirty = false;
 
   // ค่าในรายการ: ตัวเลข หรือข้อความ (เช่น ชื่อไฟล์เสียง)
@@ -49,25 +66,23 @@
     const s = String(a == null ? '' : a).trim();
     return s !== '' && isFinite(s) ? +s : s;
   }
-  // ตัวแปรกราฟมีชนิด: ตัวเลข / จำนวนเต็ม / จริง-เท็จ / รายการ
+  // ตัวแปรกราฟมีประเภทเดียวกับพอร์ต: ทศนิยม / จำนวนเต็ม / จริง-เท็จ / สตริง / รายการแต่ละประเภท
   function coerceVar(x, v) {
-    if (x.type === 'list') return Array.isArray(v) ? v.map(listItem) : [];
-    if (Array.isArray(v)) v = v.length;                 // รายการ → ตัวเลข = จำนวนค่าในรายการ
-    if (x.type === 'bool') return v === true || v > 0.5 ? 1 : 0;
-    if (x.type === 'int') return Math.round(v);
-    return v;
+    if (x.type === 'num') { if (Array.isArray(v)) v = v.length; return typeof v === 'number' ? v : toType(v, 'num'); }
+    return toType(v, x.type);
   }
   function setVar(name, v, ev = true) {
     const x = state.vars.find((o) => o.name === name);
     if (!x || v == null) return null;
-    if (x.type === 'list' ? !Array.isArray(v) : !Array.isArray(v) && !isFinite(v)) return null;
+    if (isListT(x.type) && !Array.isArray(v)) return null;
+    if ((x.type === 'num' || x.type === 'int') && typeof v === 'number' && !isFinite(v)) return null;
     v = coerceVar(x, v);
     if (x.value !== v) { const old = x.value; x.value = v; varsDirty = true; if (ev) varEvents.push({ name, old, now: v }); }
     return v;
   }
   function addVar(name, by) {
     const x = state.vars.find((o) => o.name === name);
-    return x && x.type !== 'list' ? setVar(name, x.value + (+by || 0)) : null;
+    return x && (x.type === 'num' || x.type === 'int') ? setVar(name, x.value + (+by || 0)) : null;
   }
 
   /* ---------- รายการ (list) ----------
@@ -81,7 +96,7 @@
       for (const [k, v] of env.locals) if (v === ref) return { arr: ref, local: k };
       return { arr: ref };
     }
-    const x = state.vars.find((o) => o.name === ref && o.type === 'list');
+    const x = state.vars.find((o) => o.name === ref && isListT(o.type));
     return x ? { arr: x.value, x } : null;
   }
   function listOf(ref) { const r = listRef(ref); return r ? r.arr : null; }
@@ -110,7 +125,7 @@
   try { localSigs = JSON.parse(localStorage.getItem(SIG_KEY) || '[]') || []; } catch (e) { localSigs = []; }
   const normSig = (s) => ({
     name: String((s && s.name) || '').trim(),
-    params: ((s && s.params) || []).slice(0, 8).map((p) => ({ name: String((p && p.name) || '').trim() || 'ค่า', type: SIGT.some((t) => t[0] === (p && p.type)) ? p.type : 'any' })),
+    params: ((s && s.params) || []).slice(0, 8).map((p) => ({ name: String((p && p.name) || '').trim() || 'ค่า', type: window.SN_sigType ? window.SN_sigType(p && p.type) : 'any' })),
   });
   function sigDefs() { try { return SH && SH.signals ? SH.signals() : localSigs; } catch (e) { return localSigs; } }
   function sigDef(name) { return name ? sigDefs().find((s) => s.name === String(name)) || null : null; }
@@ -196,6 +211,7 @@
     const def = DEFS[type]; if (!def) return null;
     const p = {};
     def.params.forEach((d) => { p[d.key] = cloneVal(params[d.key] !== undefined ? params[d.key] : d.def); });
+    if (def.init) def.init(p, params);   // ปรับค่าจากไฟล์รุ่นก่อน (เช่น เดาประเภทสมาชิกของรายการ)
     if (type === 'signal' || type === 'ev_signal') {   // โหนดสัญญาณใหม่: เลือกสัญญาณแรกของโปรเจกต์ไว้ให้ · จำนวนช่องตามนิยาม
       if (!p.name && sigDefs().length) p.name = sigDefs()[0].name;
       const s = sigDef(p.name); if (s) p.count = s.params.length;
@@ -216,6 +232,8 @@
     if (type === 'setlocal' || type === 'signal' || type === 'timer_start') refreshVarNodes();
     if (def.osc && !opt.batch) resync();
     if (!opt.batch) save('เพิ่มโหนด “' + n.title + '”');
+    // วางโหนดกลุ่มควบคุม UI → เปิดจอ UI ลอยให้เห็นผลทันที
+    if (!opt.batch && /^(ev_ui|ui_)/.test(type) && window.SoundNode && window.SoundNode.showUiWin) window.SoundNode.showUiWin(true);
     return n;
   }
 
@@ -247,23 +265,66 @@
     return false;
   }
 
-  const KIND_TH = { a: 'เสียง ●', v: 'ตัวเลข ◆', x: 'ดำเนินการ ▶' };
-  // แหล่งรายการที่อนุญาต: ประกอบรายการ · รับตัวแปรโหนดกราฟ (ตัวแปรชนิดรายการ)
-  function isListSource(id) {
-    const n = state.nodes.get(id); if (!n) return false;
-    if (n.type === 'list_make') return true;
-    if (n.type === 'getvar') { const v = state.vars.find((x) => x.name === n.params.name); return !!v && v.type === 'list'; }
-    return false;
+  const KIND_TH = { a: 'เสียง ●', v: 'ค่า ◆', x: 'ดำเนินการ ▶' };
+  /* ---------- ประเภทของพอร์ต ◆ ----------
+   * ช่องเข้า: d.type → (ไม่ระบุ) ตามชนิดช่อง · โหนดที่ประเภทเปลี่ยนตามการตั้งค่า (ตัวแปร สัญญาณ รายการ) มี def.ptype(n, d, env)
+   * จุดออก: def.vtypes = [..] หรือฟังก์ชัน (n, env) → [..] · ไม่ระบุ = ทศนิยม */
+  function inType(n, key) {
+    const d = paramDef(n, key); if (!d) return 'any';
+    const def = DEFS[n.type], t = def.ptype && def.ptype(n, d, env);
+    return t || paramType(d);
   }
-  function connect(a, ap, b, bp, silent) {
+  function outType(n, i) {
+    const def = DEFS[n.type]; if (!def.vtypes) return 'num';
+    const a = typeof def.vtypes === 'function' ? def.vtypes(n, env) : def.vtypes;
+    return (a && a[i]) || 'num';
+  }
+  // ประเภทของค่าที่ต่อเข้าช่อง key (ไม่ได้ต่อ = null)
+  function srcType(n, key, depth = 0) {
+    if (depth > 30) return null;
+    const c = state.conns.find((o) => o.kind === 'v' && o.to === n.id && o.tp === 'p:' + key);
+    const A = c && state.nodes.get(c.from);
+    return A ? outType(A, portNum(c.fp)) : null;
+  }
+  // แปลงจากประเภท o ไปเป็นประเภท i: เลือกปลายทางของโหนดแปลงประเภทข้อมูล
+  function convTarget(o, i) {
+    if (i === 'list') return 'list_' + (['num', 'int', 'str', 'file'].includes(o) ? o : o === 'bool' ? 'int' : 'str');
+    return TYPES[i] && i !== 'any' ? i : null;
+  }
+  // ต่อเส้นค่าต่างประเภท → แทรกโหนด “แปลงประเภทข้อมูล” ไว้กลางเส้นให้เอง
+  function insertConvert(a, ap, b, bp, o, i, silent) {
+    const to = convTarget(o, i); if (!to) return false;
+    const pa = portPos(a, 'out', ap), pb = portPos(b, 'in', bp);
+    const cv = addNode('convert', (pa.x + pb.x) / 2 - 95, (pa.y + pb.y) / 2 - 40, { to }, { batch: true });
+    if (!cv) return false;
+    connect(a, ap, cv.id, 'p:x', true, true); connect(cv.id, 'v0', b, bp, true, true);
+    if (!silent) { toast(`ต่อ ${typeName(o)} → ${typeName(i)} โดยแทรกโหนด “แปลงประเภทข้อมูล” ให้แล้ว`); drawWires(); save('ต่อเส้นผ่านโหนดแปลงประเภท'); }
+    return true;
+  }
+  function connect(a, ap, b, bp, silent, noConv) {
     if (a === b) return false;
     const kind = kindOf(ap);
     if (kind !== kindOf(bp)) { if (!silent) toast(`ต่อได้เฉพาะชนิดเดียวกัน: ${KIND_TH[kind]} ต่อกับ ${KIND_TH[kind]} เท่านั้น`); return false; }
     if (state.conns.some((c) => c.from === a && c.fp === ap && c.to === b && c.tp === bp)) return false;
     if (reaches(b, a, kind === 'x')) { if (!silent) toast(kind === 'x' ? 'ต่อเส้นดำเนินการวนกลับไม่ได้ — ใช้อีเวนต์ “ทุก ๆ ช่วงเวลา” แทน' : 'ต่อวนกลับไม่ได้ (เกิดลูปป้อนกลับ)'); return false; }
-    if (kind === 'v' && bp.startsWith('p:')) {   // ช่องที่รับได้เฉพาะรายการ (เช่น ลำดับของตัวจับเวลา)
-      const B = state.nodes.get(b), pd = B && DEFS[B.type].params.find((d) => d.key === bp.slice(2));
-      if (pd && pd.listOnly && !isListSource(a)) { if (!silent) toast(`“${pd.label}” รับเฉพาะรายการ — ต่อจาก “ประกอบรายการ” หรือ “รับตัวแปรโหนดกราฟ” ที่เป็นตัวแปรรายการ`); return false; }
+    if (kind === 'v' && bp.startsWith('p:')) {   // ต่อได้เฉพาะประเภทเดียวกัน — ต่างประเภทแทรกโหนดแปลงให้
+      const A = state.nodes.get(a), B = state.nodes.get(b);
+      const o = outType(A, portNum(ap)), i = inType(B, bp.slice(2));
+      // โหนดคำนวณ/สูตรที่ต่อเข้าช่องจำนวนเต็ม → เปลี่ยนผลลัพธ์ของโหนดนั้นเป็นจำนวนเต็มแทนการแทรกโหนดแปลง
+      if (!canFlow(o, i) && o === 'num' && i === 'int' && A.params.otype === 'num' && DEFS[A.type].params.some((d) => d.key === 'otype')) {
+        env.setParam(A, 'otype', 'int');
+        if (!silent) toast('ตั้งผลลัพธ์ของโหนดนี้เป็น “จำนวนเต็ม (ปัดเศษ)” ให้ตรงกับช่องที่ต่อ');
+        return connect(a, ap, b, bp, silent, noConv);
+      }
+      if (!canFlow(o, i)) {
+        if (!noConv) {
+          const old = state.conns.find((c) => c.to === b && c.tp === bp);
+          if (old) removeConn(old.id, true);
+          if (insertConvert(a, ap, b, bp, o, i, silent)) return true;
+        }
+        if (!silent) toast(`ต่อไม่ได้: ${typeName(o)} → ${typeName(i)} (ต่างประเภท)`);
+        return false;
+      }
     }
     if (kind === 'v') { // พอร์ตค่าตัวเลขรับได้เส้นเดียว → แทนที่เส้นเดิม
       const old = state.conns.find((c) => c.to === b && c.tp === bp);
@@ -277,7 +338,7 @@
     }
     state.conns.push({ id: uid('c'), from: a, fp: ap, to: b, tp: bp, kind });
     graphChanged();
-    if (!silent) { drawWires(); save('เชื่อมเส้น'); }
+    if (!silent) { if (kind === 'v') retypeFrom(b); drawWires(); save('เชื่อมเส้น'); }
     return true;
   }
 
@@ -289,7 +350,14 @@
       try { A.audio.outputs[portNum(c.fp)].disconnect(B.audio.inputs[portNum(c.tp)]); } catch (e) {}
     }
     graphChanged();
-    if (!silent) { drawWires(); save('ลบเส้น'); }
+    if (!silent) { if (c.kind === 'v') retypeFrom(c.to); drawWires(); save('ลบเส้น'); }
+  }
+  // โหนดที่ประเภทจุดออกขึ้นกับสิ่งที่ต่อเข้ามา (เช่น รับค่าจากรายการ → ประเภทของสมาชิก) → วาดใหม่ต่อกันเป็นทอด ๆ
+  const dynTyped = (n) => typeof DEFS[n.type].vtypes === 'function' || !!DEFS[n.type].ptype;
+  function retypeFrom(id, depth = 0) {
+    const n = state.nodes.get(id); if (!n || !n.el || depth > 20 || !dynTyped(n)) return;
+    rebuildNode(n);
+    state.conns.filter((c) => c.from === id && c.kind === 'v').forEach((c) => retypeFrom(c.to, depth + 1));
   }
 
   function clearAll() {
@@ -299,7 +367,7 @@
       n.el.remove();
     }
     state.nodes.clear(); state.conns = []; state.sel.clear();
-    env.locals.clear(); timers.length = 0; varEvents.length = 0; keyEvents.length = 0; sigEvents.length = 0; namedTimers.clear();
+    env.locals.clear(); timers.length = 0; varEvents.length = 0; keyEvents.length = 0; sigEvents.length = 0; busEvents.length = 0; namedTimers.clear();
     graphChanged(); drawWires(); updateSelInfo();
   }
 
@@ -316,7 +384,10 @@
       const def = DEFS[n.type];
       if (def.osc && k === 'freq') resync();
       if (k === 'name') { graphChanged(); refreshVarNodes(); }
-      if (def.rebuildOn && def.rebuildOn.includes(k)) rebuildNode(n);
+      if (def.rebuildOn && def.rebuildOn.includes(k)) {   // วาดใหม่ (จำนวนจุดเชื่อม/ประเภทเปลี่ยน) แล้วไล่ประเภทต่อไปยังปลายทาง
+        rebuildNode(n);
+        state.conns.filter((c) => c.from === n.id && c.kind === 'v').forEach((c) => retypeFrom(c.to));
+      }
       save('ปรับค่า “' + ((paramDef(n, k) || {}).label || k) + '”');
     }
   }
@@ -339,6 +410,10 @@
     vin = new Map();
     for (const n of state.nodes.values()) for (const k in n.rows) if (n.rows[k]._src) n.rows[k]._src.textContent = '';
     for (const c of state.conns) if (c.kind === 'v') {
+      // ประเภทเปลี่ยนภายหลัง (เช่น เปลี่ยนประเภทตัวแปร/สัญญาณ) → เส้นนี้ใช้ไม่ได้: แสดงเป็นเส้นแดงประ ไม่ส่งค่า
+      const A0 = state.nodes.get(c.from), B0 = state.nodes.get(c.to);
+      c.bad = !!(A0 && B0) && !canFlow(outType(A0, portNum(c.fp)), inType(B0, c.tp.slice(2)));
+      if (c.bad) continue;
       if (!vin.has(c.to)) vin.set(c.to, []);
       vin.get(c.to).push({ key: c.tp.slice(2), from: c.from, idx: portNum(c.fp) });
       // ป้ายบอกว่าค่าในช่องนี้มาจากไหน (เหมือนภาพตัวอย่าง: “ชื่อโหนด - พอร์ต”)
@@ -427,17 +502,18 @@
   /* ================= เส้นดำเนินการ (exec) =================
    * อีเวนต์ยิง → เดินตามเส้นขาวทีละโหนด → โหนดดึงค่าตัวเลขล่าสุดก่อนทำงาน
    */
-  const varEvents = [], timers = [], keyEvents = [], sigEvents = [];
+  const varEvents = [], timers = [], keyEvents = [], sigEvents = [], busEvents = [];
   let steps = 0, stamp = 0, overflowAt = 0, startPending = false;
 
   function fire(n, out) {
     const p = 'x' + out;
     for (const c of state.conns.slice()) if (c.kind === 'x' && c.from === n.id && c.fp === p) {
       c._t = nowMs();
-      const B = state.nodes.get(c.to); if (B) runNode(B);
+      const B = state.nodes.get(c.to); if (B) runNode(B, c.tp === 'xi' ? 0 : +c.tp.slice(2) || 0);
     }
   }
-  function runNode(n) {
+  // inIdx = จุดเข้า ▶ ที่งานมาถึง (โหนดที่มีหลายจุดเข้า เช่น ประตูกั้น: เข้า / เปิด / ปิด)
+  function runNode(n, inIdx = 0) {
     if (++steps > 4000) {
       if (nowMs() - overflowAt > 3000) { overflowAt = nowMs(); toast('เส้นดำเนินการทำงานซ้ำมากเกินไป — หยุดไว้ก่อนเพื่อไม่ให้ค้าง'); log('เส้นดำเนินการทำงานเกิน 4000 ขั้นในเฟรมเดียว จึงหยุดไว้ก่อน — ตรวจดูว่ามีอีเวนต์ที่กระตุ้นตัวเองซ้ำหรือไม่', 'error'); }
       return;
@@ -448,7 +524,7 @@
     try { pull(n, 0); } finally { env.pulling = false; }
     n._ran = nowMs();
     let r = null;
-    try { r = def.run ? def.run(n, env) : 0; } catch (e) { console.error(e); r = null; }
+    try { r = def.run ? def.run(n, env, inIdx) : 0; } catch (e) { console.error(e); r = null; }
     if (r == null) return;
     if (Array.isArray(r)) r.forEach((i) => fire(n, i)); else fire(n, r);
   }
@@ -485,6 +561,19 @@
       const k = keyEvents.shift();
       all.filter((n) => n.type === 'ev_key' && String(n.params.key).toLowerCase() === k).forEach((n) => { n._ran = nowMs(); fire(n, 0); });
     }
+    // อีเวนต์ทั่วไปจากโหนด/แอป (ปล่อยแป้น เสียงเล่นจบ MIDI …): โหนดที่มี def.on ตรงกันรับไปจัดการ
+    let bg = 0;
+    while (busEvents.length && bg++ < 200) {
+      const e = busEvents.shift();
+      for (const n of [...state.nodes.values()]) {
+        const def = DEFS[n.type]; if (!def.handle || !(Array.isArray(def.on) ? def.on.includes(e.kind) : def.on === e.kind)) continue;
+        let r = null; try { r = def.handle(n, e.data, env, e.kind); } catch (err) { console.error(err); }
+        if (r == null) continue;
+        n._ran = nowMs();
+        if (Array.isArray(r)) r.forEach((i) => fire(n, i)); else fire(n, r);
+      }
+    }
+    busEvents.length = 0;
     let guard = 0;
     while ((varEvents.length || sigEvents.length) && guard++ < 400) {
       if (varEvents.length) {
@@ -527,7 +616,7 @@
     clearTimeout(saveT); saveT = 0;
     if (closed) return;
     const data = serialize();
-    if (SH) { try { localStorage.setItem(DOC_KEY(DOC_ID), JSON.stringify(data)); } catch (e) {} }
+    if (SH) { if (!SH.player) try { localStorage.setItem(DOC_KEY(DOC_ID), JSON.stringify(data)); } catch (e) {} }
     else {
       try { localStorage.setItem(STORE, JSON.stringify(data)); } catch (e) {}
       if (docs.list[docs.cur]) { docs.list[docs.cur].data = data; persistDocs(); }
@@ -584,7 +673,7 @@
   function closeDoc(i) {
     const d = docs.list[i]; if (!d) return;
     const dirty = i === docs.cur ? !!cleanSnap && snapNow() !== cleanSnap : d.clean != null && !!d.data && snapOf(d.data) !== d.clean;
-    if (dirty && !confirm(`“${d.name}” ยังมีการแก้ไขที่ยังไม่ได้บันทึกเป็นไฟล์ .json — ปิดแท็บนี้เลยไหม?`)) return;
+    if (dirty && !confirm(`“${d.name}” ยังมีการแก้ไขที่ยังไม่ได้บันทึกเป็นไฟล์ .snode — ปิดแท็บนี้เลยไหม?`)) return;
     if (docs.list.length === 1) {               // ปิดแท็บสุดท้าย → เหลือไฟล์ว่างหนึ่งแท็บ
       docs.list = [{ id: newDocId(), name: 'ไฟล์ใหม่ 1', named: false, data: BLANK() }];
       openDoc(0, { label: 'สร้างไฟล์ใหม่' }); log('ปิดแท็บ “' + d.name + '”', 'sys');
@@ -624,7 +713,7 @@
     ftList.innerHTML = '';
     tabs.forEach((d, i) => {
       const on = d.cur;
-      const t = el('div', 'ftab' + (on ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : ''));
+      const t = el('div', 'ftab' + (on ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : ''));
       t.title = (d.live ? '● กำลังทำงานอยู่' : d.loaded ? '● เปิดอยู่ (ปิดเสียง)' : SH ? 'ยังไม่ได้เปิด — คลิกเพื่อเปิดและเริ่มทำงาน' : 'หยุดอยู่ — คลิกเพื่อเปิดและเริ่มทำงาน')
         + ' — ' + d.name + (on ? ' · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ' : '');
       t.innerHTML = '<i class="run"></i><span class="ftn"></span><button class="ftx" title="ปิดแท็บ">×</button>';
@@ -637,7 +726,8 @@
     const a = ftList.querySelector('.ftab.on'); if (a) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   window.SN_renderTabs = renderTabs;
-  if ($('#ftadd')) $('#ftadd').addEventListener('click', () => (SH ? SH.newDoc() : newDoc()));
+  // ปุ่ม + : เลือกสร้างไฟล์กราฟ หรือไฟล์ “การจัดการ กลุ่มควบคุม UI”
+  if ($('#ftadd')) $('#ftadd').addEventListener('click', (e) => (SH && SH.newUiDoc && window.SN_UI ? window.SN_UI.newFileMenu(e.currentTarget, SH) : SH ? SH.newDoc() : newDoc()));
   const docName = () => (SH ? (SH.get(DOC_ID) || {}).name : (docs.list[docs.cur] || {}).name) || '';
   // ชื่อแท็บตามการทดลองที่โหลด (ถ้ายังไม่ได้ตั้งชื่อเอง)
   function nameDocFromPreset() {
@@ -702,6 +792,9 @@
       if (typeof bp === 'number') bp = 'a' + bp;
       if (map[a] && map[b]) connect(map[a], ap, map[b], bp, true);
     });
+    // วาดโหนดที่ประเภทพอร์ตขึ้นกับเส้นที่ต่อเข้ามาใหม่ ตามลำดับการไหล (สีพอร์ตถูกต้องหลังต่อเส้นครบ)
+    computeOrder();
+    order.filter(dynTyped).forEach((n) => rebuildNode(n));
     resync(); drawWires();
     if (!opt.noStart) startPending = true;
     save(opt.label);
@@ -709,9 +802,15 @@
 
   /* ================= วาดโหนด ================= */
   const PORT_TIP = { a: 'พอร์ตสัญญาณเสียง', v: 'พอร์ตค่าตัวเลข', x: 'จุดเชื่อมดำเนินการ (ลำดับการทำงาน)' };
-  function makePort(dir, p) {
+  function makePort(dir, p, type) {
     const e = el('div', `port ${dir} ${kindOf(p)}`); e.dataset.p = p;
     e.title = PORT_TIP[kindOf(p)];
+    if (type) {   // พอร์ตค่า ◆: สีตามประเภท · รายการ = สี่เหลี่ยม
+      e.dataset.t = type; e.style.setProperty('--pc', typeColor(type));
+      if (isListT(type)) e.classList.add('lst');
+      if (type === 'any' || type === 'list') e.classList.add('wild');
+      e.title = `${dir === 'in' ? 'ช่องรับ' : 'ค่าออก'} ◆ ประเภท: ${typeName(type)}`;
+    }
     return e;
   }
 
@@ -729,21 +828,21 @@
 
     // แถวจุดเชื่อมดำเนินการ ▶ (เข้าซ้ายบน / ออกขวา)
     if (def.exec) {
-      const outs = def.exec.outs, rows = Math.max(def.exec.in ? 1 : 0, outs.length);
+      const ins = xinsOf(def), outs = xoutsOf(n), rows = Math.max(ins.length, outs.length);
       for (let i = 0; i < rows; i++) {
         const r = el('div', 'row xr'), L = el('span'), R = el('span');
-        if (i === 0 && def.exec.in) r.appendChild(makePort('in', 'xi'));
+        if (ins[i] != null) { L.textContent = ins[i]; r.appendChild(makePort('in', xinPort(i))); }
         if (outs[i] != null) { R.textContent = outs[i]; r.appendChild(makePort('out', 'x' + i)); }
         r.append(L, R); b.appendChild(r);
       }
     }
-    const outs = [...def.outputs.map((l, i) => ['a' + i, l]), ...voutsOf(n).map((l, i) => ['v' + i, l])];
+    const outs = [...def.outputs.map((l, i) => ['a' + i, l]), ...voutsOf(n).map((l, i) => ['v' + i, l, outType(n, i)])];
     const rows = Math.max(def.inputs.length, outs.length);
     for (let i = 0; i < rows; i++) {
       const r = el('div', 'row');
       const L = el('span'), R = el('span');
       if (def.inputs[i] != null) { L.textContent = def.inputs[i]; r.appendChild(makePort('in', 'a' + i)); }
-      if (outs[i]) { R.textContent = outs[i][1]; R.className = kindOf(outs[i][0]) === 'v' ? 'vo' : ''; r.appendChild(makePort('out', outs[i][0])); }
+      if (outs[i]) { R.textContent = outs[i][1]; R.className = kindOf(outs[i][0]) === 'v' ? 'vo' : ''; r.appendChild(makePort('out', outs[i][0], outs[i][2])); }
       r.append(L, R); b.appendChild(r);
     }
     def.params.forEach((d) => { if (shownParam(n, d)) b.appendChild(paramRow(n, d)); });
@@ -754,6 +853,18 @@
       const g = cv.getContext('2d'); g.setTransform(s, 0, 0, s, 0, 0);
       n.view = { cv, g, W, H };
       b.appendChild(cv);
+      if (def.onView) {   // จอบนโหนดที่คลิกได้ (เช่น แป้นเปียโน): ส่งพิกัดในจอให้โหนดจัดการ
+        const at = (ev) => { const r = cv.getBoundingClientRect(); return [((ev.clientX - r.left) / r.width) * W, ((ev.clientY - r.top) / r.height) * H]; };
+        cv.classList.add('hot');
+        cv.addEventListener('pointerdown', (ev) => {
+          ev.stopPropagation(); ev.preventDefault();
+          if (ctx.state !== 'running' && !userPaused) ctx.resume();
+          cv.setPointerCapture(ev.pointerId);
+          def.onView(n, ...at(ev), 'down', env);
+          const up = (e2) => { cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); def.onView(n, ...at(e2), 'up', env); };
+          cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+        });
+      }
     }
     if ((def.view && def.view !== 'response' && def.view !== 'watch') || def.readout) {
       n.readout = el('div', 'readout', '&nbsp;'); b.appendChild(n.readout);
@@ -778,6 +889,9 @@
   function rebuildNode(n) {
     const old = n.el, sel = state.sel.has(n.id);
     renderNode(n); old.remove();
+    // จุดเชื่อมที่หายไปหลังวาดใหม่ (เช่น ลดจำนวนสถานะ) → ลบเส้นที่ต่ออยู่
+    state.conns.filter((c) => (c.from === n.id && !n.el.querySelector(`.port.out[data-p="${c.fp}"]`)) || (c.to === n.id && !n.el.querySelector(`.port.in[data-p="${c.tp}"]`)))
+      .forEach((c) => removeConn(c.id, true));
     if (sel) n.el.classList.add('sel');
     for (const k of n.driven) n.rows[k] && n.rows[k].classList.add('driven');
     for (const k in n.ctl) n.ctl[k](n.pe[k]);
@@ -794,7 +908,7 @@
     if (d.kind === 'cases') return casesBlock(n, d);
     if (d.kind === 'counter') return counterBlock(n, d);
     const r = el('div', 'prm' + (d.kind === 'area' ? ' area' : '') + (d.kind === 'button' ? ' btnrow' : ''));
-    if (hasPort(d)) r.appendChild(makePort('in', 'p:' + d.key));
+    if (hasPort(d)) r.appendChild(makePort('in', 'p:' + d.key, inType(n, d.key)));
     const dn = DEFS[n.type], label = (dn.plabel && dn.plabel(n, d, env)) || d.label;
     const lab = el('label'); lab.textContent = label; lab.title = label; r.appendChild(lab);
     n.rows[d.key] = r;
@@ -851,18 +965,20 @@
       tx.addEventListener('input', () => setParam(n, d.key, tx.value, false));
       tx.addEventListener('change', () => setParam(n, d.key, tx.value, true));
       stopKeys(tx);
+      n.ctl[d.key] = (x) => { if (document.activeElement !== tx) tx.value = x == null ? '' : Array.isArray(x) ? nice(x) : typeof x === 'number' ? +x.toFixed(4) : x; };
       r.appendChild(tx);
     } else if (d.kind === 'area') {
       const ta = el('textarea', 'ta'); ta.value = v; ta.spellcheck = false;
       ta.addEventListener('input', () => setParam(n, d.key, ta.value, false));
       ta.addEventListener('change', () => setParam(n, d.key, ta.value, true));
       stopKeys(ta);
+      n.ctl[d.key] = (x) => { if (document.activeElement !== ta) ta.value = x == null ? '' : x; };
       r.appendChild(ta);
     } else if (d.kind === 'button') {
       const bt = el('button', 'evbtn wide'); bt.textContent = d.text || 'กด';
       bt.addEventListener('click', () => {
         if (!d.act) return fireNow(n, 0);
-        n.audio[d.act]();
+        if (n.audio[d.act]) n.audio[d.act](n); else if (typeof DEFS[n.type][d.act] === 'function') DEFS[n.type][d.act](n, env);
         if (d.act === 'restart' && !n.params.play && !n.driven.has('play')) { setParam(n, 'play', true, false); n.ctl.play && n.ctl.play(true); }
       });
       r.appendChild(bt);
@@ -922,13 +1038,23 @@
         syncSigNode(n); refreshVarNodes(); save('เลือกสัญญาณ “' + v + '”');
       });
       r.appendChild(sel);
-    } else if (d.kind === 'select' || d.kind === 'varselect' || d.kind === 'localselect' || d.kind === 'listsel' || d.kind === 'sigselect' || d.kind === 'timersel') {
+    } else if (d.kind === 'select' || d.kind === 'varselect' || d.kind === 'localselect' || d.kind === 'listsel' || d.kind === 'sigselect' || d.kind === 'timersel' || d.kind === 'uisel') {
       const sel = el('select', 'dd wide');
       const dyn = d.kind !== 'select';
       const namesOf = (type) => [...new Set([...state.nodes.values()].filter((o) => o.type === type).map((o) => String(o.params.name)))].map((s) => [s, s]);
       const fill = () => {
+        if (d.kind === 'uisel') {     // ดัชนีกลุ่มควบคุม UI จากไฟล์ “การจัดการ กลุ่มควบคุม UI”
+          const cur = String(n.params[d.key] ?? '');
+          const opts = (window.SN_UI && SH && SH.uiDoc ? window.SN_UI.choices(SH.uiDoc(), d.ui) : []).map(([k, t]) => [String(k), `${t} · ${k}`]);
+          if (d.any) opts.unshift(['0', '— ทุกปุ่ม —']);
+          if (!opts.some(([o]) => o === cur)) opts.unshift([cur, !+cur ? '— เลือกกลุ่มควบคุม UI —' : `ดัชนี ${cur} (ไม่พบ)`]);
+          sel.innerHTML = '';
+          opts.forEach(([val, txt]) => { const o = el('option'); o.value = val; o.textContent = txt; sel.appendChild(o); });
+          sel.value = cur;
+          return;
+        }
         let opts = d.kind === 'varselect' ? state.vars.map((x) => [x.name, x.name])
-          : d.kind === 'listsel' ? state.vars.filter((x) => x.type === 'list').map((x) => [x.name, x.name])
+          : d.kind === 'listsel' ? state.vars.filter((x) => isListT(x.type)).map((x) => [x.name, `${x.name} (${typeName(x.type)})`])
           : d.kind === 'localselect' ? namesOf('setlocal')
           : d.kind === 'sigselect' ? namesOf('signal')
           : d.kind === 'timersel' ? namesOf('timer_start')
@@ -945,7 +1071,8 @@
       };
       fill();
       if (dyn) n.refreshVars = fill;
-      sel.addEventListener('change', () => setParam(n, d.key, sel.value, true));
+      if (d.kind === 'uisel') { n.ctl[d.key] = fill; n.refreshUi = fill; }
+      sel.addEventListener('change', () => setParam(n, d.key, d.kind === 'uisel' ? +sel.value || 0 : sel.value, true));
       r.appendChild(sel);
     } else if (d.kind === 'toggle') {
       const [on, off] = d.labels || ['เปิด', 'ปิด'];
@@ -1034,14 +1161,14 @@
     const def = DEFS[n.type], cat = CATS[def.cat];
     const P = [];
     if (def.exec) {
-      if (def.exec.in) P.push(['x', 'เข้า', 'รับงานจากเส้นขาว (ลำดับการทำงาน)']);
-      def.exec.outs.forEach((o) => P.push(['x', 'ออก', o || 'ทำงานต่อ']));
+      xinsOf(def).forEach((o) => P.push(['x', 'เข้า', o || 'รับงานจากเส้นขาว (ลำดับการทำงาน)']));
+      xoutsOf(n).forEach((o) => P.push(['x', 'ออก', o || 'ทำงานต่อ']));
       if (def.cases) P.push(['x', 'ออก', 'สาขาตามค่าที่ตั้ง (เพิ่ม/ลบได้)']);
     }
     def.inputs.forEach((l) => P.push(['a', 'เข้า', 'เสียง: ' + l]));
     def.outputs.forEach((l) => P.push(['a', 'ออก', 'เสียง: ' + l]));
-    def.params.filter((d) => hasPort(d) && shownParam(n, d)).forEach((d) => P.push(['v', 'เข้า', d.label]));
-    voutsOf(n).forEach((l) => P.push(['v', 'ออก', l]));
+    def.params.filter((d) => hasPort(d) && shownParam(n, d)).forEach((d) => P.push(['v', 'เข้า', `${d.label} · ${typeName(inType(n, d.key))}`]));
+    voutsOf(n).forEach((l, i) => P.push(['v', 'ออก', `${l} · ${typeName(outType(n, i))}`]));
     const SYM = { x: '▶', a: '●', v: '◆' };
     const steps = def.help || [cat.use];
     helpEl.innerHTML = `
@@ -1112,7 +1239,7 @@
   /* ================= จอภาพสดในแท็บบันทึก: สะท้อนภาพจากโหนดสเปกตรัม/ออสซิลโลสโคป/มาตรวัด ================= */
   const monList = $('#monList'), monItems = new Map();   // id → { n, cv, g, ro }
   const MON_ORDER = { fft: 0, scope: 1, meter: 2, response: 3, watch: 4 };
-  let monOpen = localStorage.getItem('soundnode.mon') !== '0';
+  let monOpen = (() => { try { return localStorage.getItem('soundnode.mon') !== '0'; } catch (e) { return true; } })();
   $('#monitor').classList.toggle('closed', !monOpen);
   $('#monHead').addEventListener('click', () => {
     monOpen = !monOpen; $('#monitor').classList.toggle('closed', !monOpen);
@@ -1169,16 +1296,29 @@
     const dx = Math.max(40, Math.abs(b.x - a.x) * 0.5);
     return { x: 0.125 * a.x + 0.375 * (a.x + dx) + 0.375 * (b.x - dx) + 0.125 * b.x, y: 0.5 * a.y + 0.5 * b.y };
   }
-  const wireColor = (c) => (c.kind === 'x' ? EXEC_COL : CATS[DEFS[state.nodes.get(c.from).type].cat].color);
+  // เส้นค่า ◆ ใช้สีของประเภทข้อมูล (ค่าใดก็ได้ → สีตามช่องปลายทาง) · เส้นเสียงใช้สีหมวดของต้นทาง
+  function wireColor(c) {
+    if (c.kind === 'x') return EXEC_COL;
+    const A = state.nodes.get(c.from);
+    if (c.kind === 'v') {
+      if (c.bad) return '#f0584e';
+      let t = outType(A, portNum(c.fp));
+      if (t === 'any' || t === 'list') { const B = state.nodes.get(c.to); if (B) t = inType(B, c.tp.slice(2)); }
+      return typeColor(t);
+    }
+    return CATS[DEFS[A.type].cat].color;
+  }
 
   let wireEls = new Map();
   function drawWires() {
     let s = '';
+    if (orderDirty) computeOrder();
     for (const c of state.conns) {
       const A = state.nodes.get(c.from); if (!A || !state.nodes.get(c.to)) continue;
       const pa = portPos(c.from, 'out', c.fp), pb = portPos(c.to, 'in', c.tp), d = curve(pa, pb);
       c._mid = midpoint(pa, pb); c._lit = false;
-      s += `<g class="wg ${c.kind}" data-id="${c.id}"><path class="wire ${c.kind}" d="${d}" stroke="${wireColor(c)}"/><path class="flowline ${c.kind}" d="${d}"/><path class="hit" d="${d}"><title>คลิกเพื่อลบเส้น · คลิกขวาเพื่อดูเมนู</title></path></g>`;
+      const tip = c.bad ? 'ประเภทข้อมูลไม่ตรงกันแล้ว — เส้นนี้ไม่ส่งค่า (ลบแล้วต่อใหม่ผ่านโหนดแปลงประเภท)' : 'คลิกเพื่อลบเส้น · คลิกขวาเพื่อดูเมนู';
+      s += `<g class="wg ${c.kind}${c.bad ? ' bad' : ''}" data-id="${c.id}"><path class="wire ${c.kind}" d="${d}" stroke="${wireColor(c)}"/><path class="flowline ${c.kind}" d="${d}"/><path class="hit" d="${d}"><title>${tip}</title></path></g>`;
     }
     wg.innerHTML = s;
     wireEls = new Map();
@@ -1403,7 +1543,14 @@
     }
     const kind = kindOf(anchor.p);
     const a = portPos(anchor.nid, anchor.dir, anchor.p);
-    tmp.setAttribute('stroke', kind === 'x' ? EXEC_COL : CATS[DEFS[state.nodes.get(anchor.nid).type].cat].color);
+    const aEl = state.nodes.get(anchor.nid).el.querySelector(`.port.${anchor.dir}[data-p="${anchor.p}"]`);
+    const at = (aEl && aEl.dataset.t) || null;
+    tmp.setAttribute('stroke', kind === 'x' ? EXEC_COL : kind === 'v' && at ? typeColor(at) : CATS[DEFS[state.nodes.get(anchor.nid).type].cat].color);
+    // ระหว่างลากเส้นค่า: ช่องที่ต่างประเภทจะจางลง (ปล่อยลงได้ แต่จะแทรกโหนดแปลงประเภทให้)
+    if (kind === 'v' && at) world.querySelectorAll(`.port.v.${anchor.dir === 'out' ? 'in' : 'out'}`).forEach((p) => {
+      const t = p.dataset.t || 'num';
+      if (!(anchor.dir === 'out' ? canFlow(at, t) : canFlow(t, at))) p.classList.add('conv');
+    });
     tmp.setAttribute('class', 'wire tmp ' + kind);
     tmp.style.display = '';
     document.body.classList.add('wiring-' + anchor.dir, 'wiring-' + kind);
@@ -1415,6 +1562,7 @@
     track(e, upd, (ev) => {
       tmp.style.display = 'none';
       document.body.classList.remove('wiring-out', 'wiring-in', 'wiring-a', 'wiring-v', 'wiring-x');
+      world.querySelectorAll('.port.conv').forEach((p) => p.classList.remove('conv'));
       const t = document.elementFromPoint(ev.clientX, ev.clientY);
       const pt = t && t.closest && t.closest('.port');
       if (pt) {
@@ -1424,7 +1572,7 @@
           else connect(nid2, p2, anchor.nid, anchor.p);
         }
       } else if (t && canvas.contains(t) && !t.closest('.node') && !isUi(t)) {
-        openMenu(ev.clientX, ev.clientY, { ...anchor, kind });
+        openMenu(ev.clientX, ev.clientY, { ...anchor, kind, t: at || 'any' });
       }
     });
   }
@@ -1459,17 +1607,22 @@
   document.addEventListener('copy', (e) => { const t = asEl(document.activeElement); if (!(t && t.closest('input, textarea'))) e.preventDefault(); });
 
   // หาพอร์ตแรกของโหนดใหม่ที่ต่อกับเส้นที่ลากค้างไว้ได้
+  // เส้นค่า ◆: เลือกเฉพาะช่องที่ประเภทตรงกัน (ประเภทที่เปลี่ยนตามการตั้งค่า ถือว่า “ค่าใดก็ได้”)
   function firstPort(def, pending) {
     if (pending.kind === 'x') {
       if (!def.exec) return null;
-      return pending.dir === 'out' ? (def.exec.in ? 'xi' : null) : (def.exec.outs.length ? 'x0' : null);
+      return pending.dir === 'out' ? (xinsOf(def).length ? 'xi' : null) : (def.exec.outs.length || def.xouts ? 'x0' : null);
     }
     if (pending.dir === 'out') {
       if (pending.kind === 'a') return def.inputs.length ? 'a0' : null;
-      const d = def.params.find(hasPort); return d ? 'p:' + d.key : null;
+      const d = def.params.find((p) => hasPort(p) && p.kind !== 'hidden' && p.item == null && canFlow(pending.t, def.ptype ? 'any' : paramType(p)))
+        || def.params.find((p) => hasPort(p) && canFlow(pending.t, def.ptype ? 'any' : paramType(p)));
+      return d ? 'p:' + d.key : null;
     }
     if (pending.kind === 'a') return def.outputs.length ? 'a0' : null;
-    return (def.vouts || []).length ? 'v0' : null;
+    const vt = typeof def.vtypes === 'function' ? null : def.vtypes;
+    const i = (def.vouts || []).findIndex((_, k) => canFlow(vt ? vt[k] || 'num' : def.vtypes ? 'any' : 'num', pending.t));
+    return i >= 0 ? 'v' + i : null;
   }
 
   function showMenu(cx, cy) {
@@ -1532,7 +1685,7 @@
     const pos = toWorld(cx, cy);
     menu.innerHTML = '';
     const KT = { a: 'เพิ่มโหนดแล้วต่อสัญญาณเสียง', v: 'เพิ่มโหนดแล้วต่อค่าตัวเลข', x: 'เพิ่มโหนดแล้วต่อเส้นดำเนินการ' };
-    menu.appendChild(el('div', 'mtitle', pending ? KT[pending.kind] : 'เพิ่มโหนด'));
+    menu.appendChild(el('div', 'mtitle', pending ? (pending.kind === 'v' ? `เพิ่มโหนดแล้วต่อค่า ◆ ${esc(typeName(pending.t))}` : KT[pending.kind]) : 'เพิ่มโหนด'));
     menu.classList.add('libmenu');
     if (!pending && clip) {
       const bt = el('button', 'paste'); bt.style.setProperty('--c', '#ececf2');
@@ -1611,9 +1764,25 @@
         const h = el('button', 'lgh', `<span class="larr"></span><span class="lic">${cat.icon || ''}</span><span class="lnm"></span><span class="lcnt"></span>`);
         h.querySelector('.lnm').textContent = cat.name; h.title = cat.th;
         const body = el('div', 'lgb');
-        const its = mine.map(([type, d]) => { const it = makeItem(type, d, cat); body.appendChild(it); return it; });
+        // ชั้นที่สอง: กลุ่มย่อยในหมวด (def.sub) เรียงตามลำดับที่พบครั้งแรก — พับเก็บได้เช่นกัน (จำว่าพับไว้ด้วยคีย์ “-หมวด/กลุ่มย่อย”)
+        const subs = [];
+        mine.forEach(([type, d]) => { const sn = d.sub || 'ทั่วไป'; let s = subs.find((x) => x.name === sn); if (!s) subs.push(s = { name: sn, list: [] }); s.list.push([type, d]); });
+        const its = [], subGs = [];
+        subs.forEach((s) => {
+          const sk = '+' + ck + '/' + s.name;   // กลุ่มย่อยปิดไว้ก่อน — จำเฉพาะกลุ่มที่ผู้ใช้กางเอง
+          const sg = el('div', 'lsg'), sh = el('button', 'lsh', '<span class="larr"></span><i class="ldot"></i><span class="lnm"></span><span class="lcnt"></span>');
+          sh.querySelector('.lnm').textContent = s.name;
+          const sb = el('div', 'lsb');
+          const sits = s.list.map(([type, d]) => { const it = makeItem(type, d, cat); sb.appendChild(it); its.push(it); return it; });
+          sg.append(sh, sb); body.appendChild(sg);
+          sh.addEventListener('click', () => {
+            const isOpen = sg.classList.toggle('open');
+            if (!input.value.trim()) { if (isOpen) open.add(sk); else open.delete(sk); keep(); }
+          });
+          subGs.push({ key: sk, g: sg, its: sits, cnt: sh.querySelector('.lcnt') });
+        });
         g.append(h, body); groupsEl.appendChild(g);
-        const gr = { key: ck, g, h, its, cnt: h.querySelector('.lcnt') };
+        const gr = { key: ck, g, h, its, subs: subGs, cnt: h.querySelector('.lcnt') };
         h.addEventListener('click', () => {
           const isOpen = g.classList.toggle('open');
           if (!input.value.trim()) { if (isOpen) open.add(ck); else open.delete(ck); keep(); }
@@ -1631,6 +1800,11 @@
         gr.cnt.textContent = n;
         gr.g.hidden = !n; shown += n;
         gr.g.classList.toggle('open', s ? n > 0 : opt.openAll || open.has(gr.key));
+        gr.subs.forEach((sg) => {
+          const k = sg.its.filter((it) => !it.hidden).length;
+          sg.cnt.textContent = k; sg.g.hidden = !k;
+          sg.g.classList.toggle('open', s ? k > 0 : opt.openAll || open.has(sg.key));
+        });
       });
       root.classList.toggle('empty', !shown);
       const t = TOPICS.find((x) => x.id === libTopic);
@@ -1711,6 +1885,7 @@
     clip.nodes.forEach((nd) => { const n = addNode(nd.type, nd.x + off.x, nd.y + off.y, nd.params, { title: nd.title, batch: true }); if (n) map[nd.id] = n.id; });
     clip.conns.forEach(([a, ap, b, bp]) => { if (map[a] && map[b]) connect(map[a], ap, map[b], bp, true); });
     if (!at) clip.nodes.forEach((n) => { n.x += 40; n.y += 40; });   // วางซ้ำจะเลื่อนลงทีละขั้น
+    computeOrder(); order.filter((n) => dynTyped(n) && Object.values(map).includes(n.id)).forEach((n) => rebuildNode(n));
     resync(); refreshVarNodes(); drawWires();
     setSelection(new Set(Object.values(map)));
     save(`วาง ${Object.keys(map).length} โหนด`);
@@ -1722,6 +1897,17 @@
   }
 
   /* ================= คีย์บอร์ด ================= */
+  // ปล่อยแป้น → อีเวนต์ “เมื่อปล่อยแป้นพิมพ์” · กดแป้น → แป้นเปียโนย่อส่วน (ส่งเป็นอีเวนต์ทั่วไป)
+  window.addEventListener('keyup', (e) => {
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (/INPUT|SELECT|TEXTAREA/.test(tag) || e.ctrlKey || e.metaKey) return;
+    env.emit('keyup', e.key.toLowerCase());
+  });
+  window.addEventListener('keydown', (e) => {
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (/INPUT|SELECT|TEXTAREA/.test(tag) || e.ctrlKey || e.metaKey || e.repeat) return;
+    env.emit('keydown', e.key.toLowerCase());
+  });
   window.addEventListener('keydown', (e) => {
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
@@ -1738,10 +1924,16 @@
       else if (k === 'f') { e.preventDefault(); openFind(); }
       return;
     }
+    // ปุ่มลัดของปุ่มบนจอ UI (กลุ่มควบคุม UI) → อีเวนต์ “เมื่อกลุ่มควบคุม UI เกิดผล” ในทุกไฟล์
+    const uiHit = !e.repeat && k.length === 1 && SH && SH.uiKey ? SH.uiKey(k) : false;
     // อีเวนต์ “เมื่อกดแป้นพิมพ์” มาก่อนคีย์ลัด
     if (!e.repeat && [...state.nodes.values()].some((n) => n.type === 'ev_key' && String(n.params.key).toLowerCase() === k)) {
       keyEvents.push(k); e.preventDefault(); return;
     }
+    if (uiHit) { e.preventDefault(); return;
+    }
+    // โหนดที่ใช้แป้นพิมพ์เอง (เช่น เปียโนย่อส่วน) → แป้นนั้นไม่ทำคีย์ลัดเดิม
+    if ([...state.nodes.values()].some((n) => DEFS[n.type].grabKey && DEFS[n.type].grabKey(n, k))) { e.preventDefault(); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && state.sel.size) { removeNodes(state.sel); e.preventDefault(); }
     else if (k === 'f') fitView();
     else if (k === 'l') setFlow(!state.flow);
@@ -1848,12 +2040,9 @@
     $('[data-a="redo"]').disabled = hist.idx >= hist.list.length - 1;
     $('[data-a="save"]').classList.toggle('dirty', !!cleanSnap && snapNow() !== cleanSnap);
   }
-  function exportFile() {
-    const blob = new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' });
-    const nm = docName().replace(/[\\/:*?"<>|]+/g, '-').trim();
-    const a = el('a'); a.href = URL.createObjectURL(blob); a.download = nm ? nm + '.json' : `soundnode-${state.preset || 'lab'}.json`; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    markClean(); toast('บันทึกเป็นไฟล์ ' + a.download + ' แล้ว'); log('บันทึกเป็นไฟล์ ' + a.download, 'sys');
+  async function exportFile() {                    // ไฟล์การทดลอง .snode (เลขฐานสองแบบบีบอัด — ดู js/snfile.js)
+    const fname = await window.SN_FILE.save(serialize(), 'graph', docName() || `soundnode-${state.preset || 'lab'}`);
+    markClean(); toast('บันทึกเป็นไฟล์ ' + fname + ' แล้ว'); log('บันทึกเป็นไฟล์ ' + fname, 'sys');
   }
 
   /* =====================================================================
@@ -2120,7 +2309,7 @@
       if (def.cases) ps.push(`<span>สาขา = <b>${esc((n.params.cases || []).join(', '))}</b></span>`);
       return `<tr><td><i style="background:${cat.color}"></i>${esc(n.title)}</td><td>${esc(cat.name)}</td><td class="ps">${ps.join(' ') || '—'}</td></tr>`;
     }).join('');
-    const vrows = state.vars.map((v) => `<tr><td>${esc(v.name)}</td><td><b>${esc(v.type === 'list' ? nice(v.value) : fmtV(+v.value))}</b> ${esc(v.unit || '')}</td><td>${esc(v.desc || '')}</td></tr>`).join('');
+    const vrows = state.vars.map((v) => `<tr><td>${esc(v.name)}</td><td><b>${esc(isListT(v.type) ? nice(v.value) : v.type === 'str' ? v.value : fmtV(+v.value))}</b> ${esc(v.unit || '')}</td><td>${esc(v.desc || '')}</td></tr>`).join('');
     const lrows = logs.slice(-80).map((e) => `<tr class="${e.level}"><td>${tstr(e.t)}</td><td>${LV[e.level]}</td><td>${esc(e.title || '')}</td><td>${esc(e.msg)}${e.count > 1 ? ` <small>×${e.count}</small>` : ''}</td></tr>`).join('');
     const lines = (k) => Array.from({ length: k }, () => '<div class="ln"></div>').join('');
     const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>รายงานการทดลอง — ${esc(curTitle())}</title>
@@ -2213,7 +2402,7 @@ window.addEventListener('load', function () {
       if (state.sel.size) item('🖼', `เฉพาะ ${state.sel.size} โหนดที่เลือก PNG`, '', () => exportPng([...state.sel]), '#7f9cff');
       if ([...state.nodes.values()].some((n) => n.view)) item('📈', 'ภาพจอวิเคราะห์ PNG', '', exportScopes, '#8ea3bb');
       item('📄', 'รายงานการทดลอง (PDF)', 'P', openReport, '#a6d34a');
-      item('💾', 'ไฟล์การทดลอง .json', 'Ctrl+S', exportFile, '#9a9aa6');
+      item('💾', 'ไฟล์การทดลอง .snode', 'Ctrl+S', exportFile, '#9a9aa6');
       p.appendChild(list);
     });
   }
@@ -2233,6 +2422,7 @@ window.addEventListener('load', function () {
     else if (a === 'flow') setFlow(!state.flow);
     else if (a === 'log') { if (!panels.right) { setPanels(panels.left, true); setRightTab('log'); } else setRightTab(rightTab === 'log' ? 'info' : 'log'); }
     else if (a === 'zoom') openZoom(b);
+    else if (a === 'ui') showUiWin(uiWin.hidden);
     else if (a === 'hist') openHist(b);
     else if (a === 'undo') undo();
     else if (a === 'redo') redo();
@@ -2241,7 +2431,7 @@ window.addEventListener('load', function () {
     else if (a === 'proj') openProject(b);
   });
 
-  /* ---------- โปรเจกต์: ทุกแท็บ + ไฟล์เสียงที่ใช้ ในไฟล์ .snproj.json ไฟล์เดียว ---------- */
+  /* ---------- โปรเจกต์: ทุกแท็บ + ไฟล์เสียงที่ใช้ ในไฟล์ .snproj ไฟล์เดียว ---------- */
   async function saveProject() {
     if (!SH) { toast('บันทึกโปรเจกต์ได้เมื่อเปิดผ่าน index.html (มีแถบแท็บ)'); return; }
     const r = await SH.saveProject(); if (!r) return;
@@ -2258,8 +2448,11 @@ window.addEventListener('load', function () {
         bt.addEventListener('click', () => { closePop(); fn(); }); list.appendChild(bt);
       };
       item('🗂', 'บันทึกโปรเจกต์ (ทุกแท็บ + ไฟล์เสียง)', 'Ctrl+Shift+S', saveProject, '#3ddc84');
-      item('📂', 'นำเข้าโปรเจกต์ .snproj.json', '', () => $('#fileIn').click(), '#7f9cff');
-      item('💾', 'บันทึกเฉพาะไฟล์นี้ .json', 'Ctrl+S', exportFile, '#9a9aa6');
+      item('📂', 'เปิดไฟล์ .snproj / .snode / .snui', '', () => $('#fileIn').click(), '#7f9cff');
+      item('💾', 'บันทึกเฉพาะไฟล์นี้ .snode', 'Ctrl+S', exportFile, '#9a9aa6');
+      if (SH && SH.uiDoc && SH.uiDoc()) item('▣', 'บันทึกเฉพาะไฟล์ UI .snui', '', () => SH.exportUi(), '#3d73e8');
+      if (SH && SH.testApp) item('🧪', 'ทดสอบแบบแอป (เปิดแท็บใหม่ เห็นเฉพาะจอ UI)', '', () => { flushSave(); SH.testApp(); }, '#f0c27a');
+      if (SH && SH.exportApp) item('📦', 'ส่งออกเป็นแอป (.html — เห็นเฉพาะจอ UI)', '', () => SH.exportApp(), '#e0a24e');
       p.appendChild(list);
     });
   }
@@ -2305,13 +2498,33 @@ window.addEventListener('load', function () {
    * ใช้ร่วมกันทั้งกราฟ ปรับมือได้ที่แผงซ้าย บันทึกลงไฟล์
    * โหมดตั้งค่า ⚙: ชนิด (ตัวเลข / จำนวนเต็ม / จริง-เท็จ), ช่วง, ขั้น, หน่วย, คำอธิบาย
    */
-  const VAR_TYPES = [['num', 'ตัวเลข'], ['int', 'จำนวนเต็ม'], ['bool', 'จริง / เท็จ'], ['list', 'รายการ']];
+  const VAR_TYPES = ['num', 'int', 'bool', 'str', 'list_num', 'list_int', 'list_str', 'list_file'].map((t) => [t, TYPES[t].name]);
+  // ตัวแปรรายการรุ่นก่อน (type: 'list') → เดาประเภทจากค่า: ตัวเลขล้วน / ชื่อไฟล์เสียง / ข้อความ
+  const AUDIO_RE = /\.(mp3|wav|ogg|m4a|flac|aac|webm)$/i;
+  function guessList(a) {
+    a = Array.isArray(a) ? a.map(listItem) : [];
+    if (a.length && a.every((x) => typeof x === 'string' && AUDIO_RE.test(x))) return 'list_file';
+    if (a.some((x) => typeof x === 'string')) return 'list_str';
+    return a.length && a.every((x) => Number.isInteger(x)) ? 'list_int' : 'list_num';
+  }
   function normVar(v) {
-    const type = v.type || 'num';
-    const value = type === 'list' ? (Array.isArray(v.value) ? v.value.map(listItem) : []) : +v.value || 0;
+    let type = v.type || 'num';
+    if (type === 'list') type = guessList(v.value);
+    if (!TYPES[type] || type === 'any' || type === 'list' || type === 'file') type = type === 'file' ? 'str' : 'num';
+    const value = isListT(type) ? toType(Array.isArray(v.value) ? v.value.map(listItem) : [], type) : type === 'str' ? String(v.value == null ? '' : v.value) : +v.value || 0;
     return { name: v.name, value, min: v.min ?? 0, max: v.max ?? 10, type, step: v.step ?? 0, unit: v.unit || '', desc: v.desc || '' };
   }
   const VAR_NODES = ['getvar', 'setvar', 'addvar', 'ev_var'];
+  // ประเภทตัวแปรเปลี่ยน → วาดโหนดที่ใช้ตัวแปรนี้ใหม่ (สีพอร์ต) และตรวจเส้นที่ประเภทไม่ตรงแล้ว
+  function retypeVarNodes(name) {
+    for (const n of state.nodes.values()) {
+      const uses = (VAR_NODES.includes(n.type) && (n.params.name === name || (n.type === 'ev_var' && !n.params.name)))
+        || (DEFS[n.type].params.some((d) => d.kind === 'listsel') && n.params.list === name);
+      if (uses) rebuildNode(n);
+    }
+    for (const n of state.nodes.values()) if (DEFS[n.type].vtypes && typeof DEFS[n.type].vtypes === 'function') rebuildNode(n);   // ประเภทที่ส่งต่อกันเป็นทอด ๆ
+    graphChanged(); drawWires();
+  }
   // แยกด้วยจุลภาค (ชื่อไฟล์มีช่องว่างได้) · ตัวเลข → ตัวเลข, อื่น ๆ → ข้อความ
   const parseList = (s) => String(s).split(/[,\n]/).map((x) => x.trim()).filter(Boolean).map(listItem);
   const showItem = (a) => (typeof a === 'number' ? String(+a.toFixed(4)) : a);
@@ -2322,11 +2535,12 @@ window.addEventListener('load', function () {
     state.vars.forEach((v, idx) => {
       const r = el('div', 'var' + (v._open ? ' open' : ''));
       r.innerHTML = `
-        <div class="vr1"><i></i><input class="vn" spellcheck="false" title="ชื่อตัวแปร"><span class="vval"></span><span class="vu"></span>
+        <div class="vr1"><span class="vix" title="ลำดับตัวแปร">${idx + 1}</span><input class="vn" spellcheck="false" title="ชื่อตัวแปร">
           <button class="vgear" title="โหมดตั้งค่าตัวแปร">⚙</button><button class="vx" title="ลบตัวแปร">×</button></div>
+        <div class="vrow"><select class="dd vt" title="ประเภทข้อมูลของตัวแปร">${VAR_TYPES.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select><span class="vval"></span><span class="vu"></span></div>
         <div class="vr2"></div>
+        <div class="vitems"></div>
         <div class="vset">
-          <label>ชนิด</label><select class="dd vt">${VAR_TYPES.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
           <label>ต่ำสุด</label><input class="num vlo" type="number" step="any">
           <label>สูงสุด</label><input class="num vhi" type="number" step="any">
           <label>ขั้นละ</label><input class="num vst" type="number" step="any" min="0" title="0 = ละเอียดที่สุด">
@@ -2346,18 +2560,53 @@ window.addEventListener('load', function () {
         upd = () => { t.classList.toggle('on', !!v.value); t.lastChild.textContent = v.value ? 'จริง' : 'เท็จ'; };
         t.addEventListener('click', () => { userSetVar(v, v.value ? 0 : 1); upd(); save(); });
         vval.appendChild(t);
-      } else if (v.type === 'list') {
-        // รายการ: พิมพ์ค่าคั่นด้วยจุลภาค เช่น 261.63, 329.63, 392
-        const tx = el('input', 'txt vv vlist'); tx.type = 'text'; tx.spellcheck = false; tx.placeholder = 'เช่น 220, 330, 440';
-        tx.title = 'ค่าในรายการ คั่นด้วยจุลภาค — ID เริ่มจาก 0';
-        const cnt = el('span', 'vcnt');
+      } else if (v.type === 'str') {
+        const tx = el('input', 'txt vv vlist'); tx.type = 'text'; tx.spellcheck = false; tx.placeholder = 'ข้อความ';
+        upd = () => { if (document.activeElement !== tx) tx.value = v.value; };
+        tx.addEventListener('change', () => { userSetVar(v, tx.value); tx.blur(); save('แก้ค่าตัวแปร'); });
+        vval.appendChild(tx);
+      } else if (isListT(v.type)) {
+        // รายการ: จำนวนค่า [+] แล้วแต่ละค่ามีแถวของตัวเอง (ลบได้) — พิมพ์คั่นจุลภาคในช่องใดก็ได้เพื่อแยกเป็นหลายค่า
+        const items = q('.vitems'), et = elemOf(v.type), num = et !== 'str' && et !== 'file';
+        const blank = () => (num ? 0 : '');
+        const cntIn = el('input', 'num vcount'); cntIn.type = 'number'; cntIn.min = 0; cntIn.max = 200; cntIn.step = 1; cntIn.title = 'จำนวนค่าในรายการ';
+        const plus = el('button', 'vplus', '+'); plus.title = 'เพิ่มค่าต่อท้ายรายการ';
+        const fold = el('button', 'vfold'); fold.title = 'ย่อ/ขยายค่าในรายการ';
+        const commit = (arr, label) => { userSetVar(v, toType(arr, v.type)); upd(); save(label); };
+        const MANY = 8, isFold = () => (v._fold == null ? v.value.length > MANY : v._fold);
         upd = () => {
-          if (document.activeElement !== tx) tx.value = v.value.map(showItem).join(', ');
-          tx.title = 'ค่าในรายการ คั่นด้วยจุลภาค — ID เริ่มจาก 0\n' + v.value.map((a, i) => `ID ${i}: ${showItem(a)}`).join('\n');
-          cnt.textContent = v.value.length ? `${v.value.length} ค่า · ID 0–${v.value.length - 1}` : 'รายการว่าง';
+          if (document.activeElement !== cntIn) cntIn.value = v.value.length;
+          const folded = isFold();
+          fold.hidden = v.value.length <= 3; fold.textContent = folded ? '▸ แสดงค่า' : '▾ ย่อ';
+          const act = document.activeElement, typing = act && act.parentElement && act.parentElement.parentElement === items;
+          if (typing && items.children.length === (folded ? 0 : v.value.length)) {   // กำลังพิมพ์อยู่ → อัปเดตเฉพาะช่องอื่น
+            [...items.querySelectorAll('input')].forEach((inp, i) => { if (inp !== act) inp.value = showItem(v.value[i]); });
+            return;
+          }
+          items.innerHTML = '';
+          if (folded) return;
+          v.value.forEach((a, i) => {
+            const row = el('div', 'vitem', `<button class="vdel" title="ลบค่า ID ${i}"><svg viewBox="0 0 16 16"><path d="M3 4.5 H13 M6.5 4.5 V3 H9.5 V4.5 M4.5 4.5 L5.2 13 H10.8 L11.5 4.5 M7 7 V11 M9 7 V11"/></svg></button><span class="vid" title="ID">${i}</span>`);
+            const inp = el('input', (num ? 'num' : 'txt') + ' vv'); inp.type = 'text'; inp.spellcheck = false;
+            inp.value = showItem(a); inp.title = 'ID ' + i + ' — พิมพ์คั่นด้วยจุลภาคเพื่อแทรกหลายค่า';
+            inp.addEventListener('change', () => {
+              const parts = parseList(inp.value), arr = v.value.slice();
+              arr.splice(i, 1, ...(parts.length ? parts : [blank()]));
+              inp.blur(); commit(arr, 'แก้ค่าในรายการ');
+            });
+            row.querySelector('.vdel').addEventListener('click', () => { const arr = v.value.slice(); arr.splice(i, 1); commit(arr, 'ลบค่าออกจากรายการ'); });
+            stopKeys(inp); row.appendChild(inp); items.appendChild(row);
+          });
         };
-        tx.addEventListener('change', () => { userSetVar(v, parseList(tx.value)); tx.blur(); upd(); save('แก้ค่าในรายการ'); });
-        vval.appendChild(tx); vr2.appendChild(cnt);
+        cntIn.addEventListener('change', () => {
+          const k = clamp(Math.round(+cntIn.value || 0), 0, 200), arr = v.value.slice(0, k);
+          while (arr.length < k) arr.push(blank());
+          cntIn.blur(); commit(arr, 'เปลี่ยนจำนวนค่าในรายการ');
+        });
+        plus.addEventListener('click', () => { v._fold = false; commit([...v.value, blank()], 'เพิ่มค่าในรายการ'); const ins = items.querySelectorAll('input'); if (ins.length) ins[ins.length - 1].focus(); });
+        fold.addEventListener('click', () => { v._fold = !isFold(); upd(); });
+        const cb = el('span', 'vcountbox'); cb.append(cntIn, el('span', 'vunit', 'อัน'), plus);
+        vval.append(cb, fold);
       } else {
         const num = el('input', 'num vv'); num.type = 'number'; num.step = v.step || 'any';
         const rg = el('input', 'rng'); rg.type = 'range'; rg.min = 0; rg.max = 1000; rg.step = 'any';
@@ -2381,7 +2630,12 @@ window.addEventListener('load', function () {
         graphChanged(); refreshVarNodes(); save('เปลี่ยนชื่อตัวแปร');
       });
       q('.vgear').addEventListener('click', () => { v._open = !v._open; r.classList.toggle('open', v._open); });
-      q('.vt').addEventListener('change', (e) => { v.type = e.target.value; if (v.type === 'bool') { v.min = 0; v.max = 1; } v.value = coerceVar(v, v.value); renderVars(); save('เปลี่ยนชนิดตัวแปร'); });
+      q('.vt').addEventListener('change', (e) => {
+        const wasList = isListT(v.type);
+        v.type = e.target.value; if (v.type === 'bool') { v.min = 0; v.max = 1; }
+        v.value = isListT(v.type) && !wasList ? [] : coerceVar(v, v.value);
+        renderVars(); retypeVarNodes(v.name); save('เปลี่ยนประเภทตัวแปร');
+      });
       const numSet = (sel, key) => q(sel).addEventListener('change', (e) => { const x = parseFloat(e.target.value); if (!isNaN(x)) { v[key] = x; renderVars(); save('ตั้งค่าตัวแปร'); } });
       numSet('.vlo', 'min'); numSet('.vhi', 'max'); numSet('.vst', 'step');
       q('.vun').addEventListener('change', (e) => { v.unit = e.target.value.trim(); q('.vu').textContent = v.unit; save('ตั้งค่าตัวแปร'); });
@@ -2483,6 +2737,9 @@ window.addEventListener('load', function () {
   canvas.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   canvas.addEventListener('drop', (e) => {
     e.preventDefault();
+    // ลากไฟล์ SoundNode (.snode / .snproj / .snui / .json) มาวาง = เปิดไฟล์
+    const snf = [...(e.dataTransfer.files || [])].find((f) => /\.(snode|snproj|snui|json)$/i.test(f.name));
+    if (snf) { openSnFile(snf); return; }
     // ลากไฟล์เสียงจากเครื่องมาวาง → สร้างโหนด “ไฟล์เสียง” (วางบนโหนดไฟล์เสียงเดิม = เปลี่ยนไฟล์)
     const files = [...(e.dataTransfer.files || [])].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|m4a|flac|aac|webm)$/i.test(f.name));
     if (files.length) {
@@ -2540,7 +2797,10 @@ window.addEventListener('load', function () {
     const P = PRESETS.find((p) => p.id === id); if (!P) return;
     flushPendingSave();
     state.preset = id;
+    // การทดลองที่มีจอ UI ของตัวเอง → ใส่ไฟล์ “การจัดการ กลุ่มควบคุม UI” ก่อน แล้วเปิดจอ UI ลอยให้เห็นทันที
+    const withUi = !!(P.ui && SH && SH.presetUi && SH.presetUi(P.ui, P.title));
     loadGraph(P, { label: 'โหลดการทดลอง “' + P.title + '”' });
+    if (withUi) setTimeout(() => showUiWin(true), 0);
     renderInfo(); markPreset();
     requestAnimationFrame(() => { fitView(); });
     flushSave(); markClean(); nameDocFromPreset();
@@ -2575,22 +2835,29 @@ window.addEventListener('load', function () {
   $('#btnClear').addEventListener('click', () => { clearAll(); state.vars = []; renderVars(); state.preset = null; renderInfo(); markPreset(); save('ล้างกราฟ'); });
   $('#fileIn').addEventListener('change', (e) => {
     const f = e.target.files[0]; if (!f) return;
-    f.text().then((t) => {
-      const d = JSON.parse(t);
-      if (d && d.kind === 'project') {                       // ไฟล์โปรเจกต์ = เปิดทุกแท็บในโปรเจกต์
+    openSnFile(f);
+    e.target.value = '';
+  });
+  function openSnFile(f) {
+    window.SN_FILE.decode(f).then(({ data: d, kind }) => {
+      const name = window.SN_FILE.baseOf(f.name);
+      if (kind === 'project') {                              // ไฟล์โปรเจกต์ = เปิดทุกแท็บในโปรเจกต์
         if (!SH) { toast('เปิดโปรเจกต์ได้เมื่อเปิดผ่าน index.html (มีแถบแท็บ)'); return; }
         SH.importProject(d);
         return;
       }
+      if (kind === 'ui') {                                   // ไฟล์ UI → แท็บ “การจัดการ กลุ่มควบคุม UI”
+        if (!SH || !SH.importUi) { toast('เปิดไฟล์ UI ได้เมื่อเปิดผ่าน index.html (มีแถบแท็บ)'); return; }
+        SH.importUi(d);
+        return;
+      }
       if (!d || !Array.isArray(d.nodes)) throw new Error('bad');
-      const name = f.name.replace(/\.json$/i, '');
       if (SH) { SH.newDoc(name, d); return; }                // เปิดไฟล์ = แท็บใหม่ (ทำงานในกรอบของตัวเอง)
       newDoc(name, d);
       flushSave(); markClean();
       toast('เปิดไฟล์ ' + f.name + ' ในแท็บใหม่แล้ว'); log('เปิดไฟล์ ' + f.name, 'sys');
-    }).catch(() => toast('ไฟล์ไม่ถูกต้อง'));
-    e.target.value = '';
-  });
+    }).catch((err) => toast(window.SN_FILE.errText(err)));
+  }
 
   let toastT = 0;
   function toast(msg) {
@@ -2629,7 +2896,7 @@ window.addEventListener('load', function () {
   let restored = false;
   if (SH) {                                    // ไฟล์ของกรอบนี้ (ตัวจัดการแท็บเก็บรายการแท็บไว้)
     let d = null;
-    try { d = JSON.parse(localStorage.getItem(DOC_KEY(DOC_ID)) || 'null'); } catch (e) {}
+    try { d = SH.load ? SH.load(DOC_ID) : JSON.parse(localStorage.getItem(DOC_KEY(DOC_ID)) || 'null'); } catch (e) {}
     if (d && Array.isArray(d.nodes)) {
       state.preset = PRESETS.some((p) => p.id === d.preset) ? d.preset : null;
       loadGraph(d, { label: 'เปิด “' + docName() + '”' });
@@ -2669,9 +2936,51 @@ window.addEventListener('load', function () {
   // ลิงก์ตรงไปยังการทดลอง เช่น index.html?preset=studio
   try { const q = new URLSearchParams(location.search).get('preset'); if (q && PRESETS.some((p) => p.id === q)) applyPreset(q); } catch (e) {}
 
+  /* ---------- จอ UI ลอย: แสดงหน้าจอจากไฟล์ “การจัดการ กลุ่มควบคุม UI” ขณะทำงาน (คลิกปุ่มบนจอได้) ---------- */
+  const uiWin = el('div', 'uiwin');
+  uiWin.hidden = true;
+  uiWin.innerHTML = `<div class="uiwh"><b>จอ UI</b><span class="uiwl"></span><button class="uiwr" title="รีเซ็ตสถานะทุกกลุ่มควบคุมกลับเป็นค่าเริ่มต้น">⟲</button><button class="uiwo" title="เปิดไฟล์ “การจัดการ กลุ่มควบคุม UI”">✎</button><button class="uiwx" title="ปิดจอ UI">×</button></div><div class="uiwb"></div>`;
+  $('#canvas').appendChild(uiWin);
+  ['pointerdown', 'wheel', 'contextmenu', 'dblclick'].forEach((ev) => uiWin.addEventListener(ev, (e) => e.stopPropagation()));
+  let uiScr = null;
+  function uiRefresh() {
+    if (uiWin.hidden || !window.SN_UI) return;
+    if (!uiScr) uiScr = window.SN_UI.screen(uiWin.querySelector('.uiwb'), { onPress: (i, s) => { if (SH && SH.uiPress) SH.uiPress(i, s); } });
+    const d = SH && SH.uiDoc ? SH.uiDoc() : null, rt = d && SH.uiRt();
+    uiScr.update(d, rt);
+    const L = d && rt && d.layouts.find((x) => x.idx === rt.layout);
+    uiWin.querySelector('.uiwl').textContent = L ? L.name : '';
+  }
+  function showUiWin(on) {
+    uiWin.hidden = !on;
+    const b = $('[data-a="ui"]'); if (b) b.classList.toggle('on', !!on);
+    try { localStorage.setItem('soundnode.uiwin', on ? '1' : '0'); } catch (e) {}
+    uiRefresh();
+  }
+  uiWin.querySelector('.uiwx').addEventListener('click', () => showUiWin(false));
+  uiWin.querySelector('.uiwr').addEventListener('click', () => { if (SH && SH.uiReset) { SH.uiReset(); log('รีเซ็ตสถานะกลุ่มควบคุม UI', 'sys'); } });
+  uiWin.querySelector('.uiwo').addEventListener('click', () => { if (SH && SH.newUiDoc) SH.newUiDoc(); });
+  // ลากหัวหน้าต่างเพื่อย้าย (ย่อ/ขยายที่มุมขวาล่าง)
+  uiWin.querySelector('.uiwh').addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    const r = uiWin.getBoundingClientRect(), pr = $('#canvas').getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = (ev) => { uiWin.style.left = clamp(ev.clientX - pr.left - dx, 0, pr.width - 80) + 'px'; uiWin.style.top = clamp(ev.clientY - pr.top - dy, 0, pr.height - 30) + 'px'; uiWin.style.right = 'auto'; };
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  });
+  window.SN_onUi = (what, data) => {
+    if (closed) return;
+    if (what === 'doc') for (const n of state.nodes.values()) if (n.refreshUi) n.refreshUi();
+    if (what === 'press') { if (uiScr && !uiWin.hidden) uiScr.flash(data.ctrl); return; }
+    uiRefresh();
+  };
+  function receiveUi(d) { if (!closed) env.emit('uigroup', d); }
+  try { if (localStorage.getItem('soundnode.uiwin') === '1') showUiWin(true); } catch (e) {}
+
   window.SoundNode = {
-    state, ctx, applyPreset, fitView, setFlow, undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
-    docId: DOC_ID, serialize: () => serialize(), onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },
+    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, setFlow, undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
+    docId: DOC_ID, serialize: () => serialize(),
+    keyEvent: (type, k) => { if (!closed) env.emit(type, k); },   // แอปที่ส่งออก: ส่งแป้นพิมพ์จากหน้าหลักเข้ากราฟ onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },
     isDirty: () => !!cleanSnap && snapNow() !== cleanSnap,
     wake: () => requestAnimationFrame(() => drawWires()),
     // ปิดแท็บ: หยุดทุกอย่างและคืนทรัพยากรเสียง (ไมโครโฟน ฯลฯ)

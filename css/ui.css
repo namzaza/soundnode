@@ -1,0 +1,189 @@
+/* SoundNode — หน้าแก้ไข “การจัดการ กลุ่มควบคุม UI” (ใช้ตัวแปรสีจาก style.css) */
+body.uied { --acc: #3d73e8; --acc-2: #2b56b8; --p1: #1d1d22; --p2: #25252b; --p3: #2e2e35; --ln: #33333b; }
+#uapp { display: grid; grid-template-rows: 48px 40px 1fr; height: 100vh; }
+#uapp #top { gap: 8px; }
+.uib { width: 30px; height: 28px; border-radius: 6px; border: 1px solid #34343b; background: #232328; color: #c9c9d2; cursor: pointer; display: grid; place-items: center; padding: 0; font-size: 14px; }
+.uib svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.uib:hover:not(:disabled) { background: #2c2c33; color: #fff; }
+.uib:disabled { opacity: .35; cursor: default; }
+.usep { width: 1px; height: 20px; background: var(--ln); }
+.umode { display: flex; padding: 2px; border-radius: 8px; background: #121215; border: 1px solid var(--ln); }
+.umode button { height: 24px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.umode button.on { background: var(--p3); color: var(--text); }
+.umode button[data-m="run"].on { background: #1f3b24; color: #7fe08f; }
+
+/* แถบที่สอง */
+#ubar { display: flex; align-items: stretch; gap: 10px; background: #1a1a1e; border-bottom: 1px solid var(--line); padding: 0 8px 0 0; min-width: 0; }
+.utabs { display: flex; align-items: stretch; }
+.utabs button { display: flex; align-items: center; gap: 7px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.utabs button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.utabs button:hover { color: var(--text); background: #222227; }
+.utabs button.on { color: var(--text); background: var(--p2); border-bottom-color: var(--acc); font-weight: 600; }
+.uctl { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.usel { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 9px; border-radius: 6px; background: #121215; border: 1px solid var(--ln); color: #c9c9d2; }
+.usel svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.usel select { height: 24px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 11.5px; cursor: pointer; outline: none; }
+.usel select option, .udd option { background: #1d1d22; }
+.uspacer { width: 8px; }
+
+/* โครงหลัก */
+#umain { display: grid; grid-template-columns: 250px minmax(320px, 1fr) 300px; min-height: 0; }
+/* จอแคบ: ย่อแผงข้าง ให้จอกลางยังใช้งานได้ */
+@media (max-width: 1100px) { #umain { grid-template-columns: 200px minmax(280px, 1fr) 250px; } }
+@media (max-width: 820px) { #umain { grid-template-columns: 170px minmax(240px, 1fr) 220px; } #ubar .utabs button span, #ubar .utabs button { font-size: 11px; } }
+@media (max-width: 700px) { #umain { grid-template-columns: 140px minmax(170px, 1fr) 190px; } }
+#uleft, #uright { background: var(--p1); min-height: 0; }
+#uleft { display: grid; grid-template-rows: minmax(120px, 38%) 1fr auto; border-right: 1px solid var(--line); }
+#uright { border-left: 1px solid var(--line); overflow-y: auto; padding-bottom: 24px; }
+.upane { display: flex; flex-direction: column; min-height: 0; padding: 10px 8px 8px; }
+.upane.ubot { border-top: 1px solid var(--line); background: #1a1a1e; }
+.uph { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px; }
+.uph b { font-size: 12px; font-weight: 600; }
+.uplus { width: 24px; height: 24px; border-radius: 6px; border: 0; background: transparent; color: #d5d5dc; font-size: 18px; line-height: 1; cursor: pointer; }
+.uplus:hover { background: var(--p3); }
+.ulist, .utree { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
+.urow { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 12px; border-radius: 6px; cursor: pointer; font-size: 12px; color: #d8d8de; }
+.urow:hover { background: var(--p2); }
+.urow.on { background: var(--acc); color: #fff; font-weight: 600; }
+.urow .un { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.urow em { font-style: normal; font-size: 9.5px; padding: 0 5px; border-radius: 4px; background: rgba(255,255,255,.12); }
+.urow .uc, .utgh .uc { font: 9.5px var(--mono); color: inherit; opacity: .7; }
+.urow .ux { width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: 0; cursor: pointer; padding: 0; }
+.urow:hover .ux { opacity: .7; }
+.urow .ux:hover { opacity: 1; background: rgba(0,0,0,.25); }
+.uin { flex: 1; min-width: 0; height: 22px; border-radius: 4px; border: 1px solid #55555f; background: #121215; color: var(--text); font: inherit; font-size: 12px; padding: 0 6px; }
+.uempty { color: var(--dim); font-size: 11px; padding: 6px; }
+/* คลังองค์ประกอบ */
+.ulist.ucomp { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; }
+.ucard { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 9px; border-radius: 8px; border: 1px solid var(--ln); background: var(--p2); color: var(--text); cursor: grab; text-align: left; font: inherit; }
+.ucard:hover { border-color: var(--acc); background: #2a2f3d; }
+.ucard i { font-style: normal; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; background: #121215; font-size: 14px; }
+.ucard b { font-size: 11.5px; font-weight: 600; }
+.ucard em { font-style: normal; font-size: 9.5px; color: var(--dim); line-height: 1.35; }
+/* ต้นไม้รายละเอียด */
+.usearch { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; margin: 0 2px 8px; border-radius: 14px; background: #121215; border: 1px solid var(--ln); }
+.usearch svg { width: 14px; height: 14px; fill: none; stroke: #b9b9c4; stroke-width: 1.8; stroke-linecap: round; flex: none; }
+.usearch input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 11.5px; }
+.utg { display: flex; flex-direction: column; }
+.utgh { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.utgh:hover { background: var(--p2); }
+.utgh .un { flex: 1; }
+.utg.open > .utgh .larr { transform: rotate(90deg); }
+.utgb { display: none; flex-direction: column; gap: 2px; padding-left: 14px; }
+.utg.open > .utgb { display: flex; }
+.utg.sub > .utgh { font-size: 11.5px; color: #c4c4cc; height: 26px; }
+.uti { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 6px 0 8px; border-radius: 6px; cursor: pointer; font-size: 11.5px; color: #d8d8de; }
+.uti:hover { background: var(--p2); }
+.uti.on { background: var(--acc); color: #fff; }
+.uti.ghost { color: #a6a6b0; }
+.uti .tk { font-style: normal; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; border: 1px solid currentColor; font-size: 10px; opacity: .85; flex: none; }
+.uti .un { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ueye { width: 20px; height: 20px; border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0; opacity: .55; }
+.ueye svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.ueye.off { opacity: .3; }
+.ueye.off svg { stroke-dasharray: 2 2; }
+.uwide { margin: 8px; height: 34px; border-radius: 17px; border: 1px solid #55555f; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.uwide:hover { border-color: var(--acc); background: #222738; }
+.uaddmenu { position: fixed; z-index: 120; display: flex; flex-direction: column; gap: 2px; padding: 5px; border-radius: 10px; background: #222227; border: 1px solid #3a3a43; box-shadow: 0 14px 40px rgba(0,0,0,.55); }
+.uaddmenu button { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.uaddmenu button:hover { background: var(--p3); }
+.uaddmenu i { font-style: normal; width: 20px; text-align: center; }
+
+/* จอกลาง */
+#uwrap { position: relative; min-width: 0; min-height: 0; background-color: #26262b; background-image: radial-gradient(#34343b 1px, transparent 1px); background-size: 18px 18px; }
+#ucanvas { position: absolute; inset: 0; overflow: auto; }
+#ucanvas::after { content: ""; display: block; width: var(--cw, 100%); height: 1px; }
+#ustage { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08); }
+#urun { position: absolute; inset: 14px 14px 46px; }
+#urun[hidden], #ucanvas[hidden], #ufloat[hidden] { display: none; }
+.uic.ed { cursor: move; }
+.uic.ed:hover { outline: 2px dashed rgba(125,170,255,.55); outline-offset: 0; }
+.uic.ghost { opacity: .35; pointer-events: none; filter: grayscale(.4); }
+.uic.dimmed { opacity: .45; }
+.uic.dimmed::after { content: "ซ่อนตอนเริ่ม"; position: absolute; left: 4px; top: 3px; font: 600 11px "IBM Plex Sans Thai", sans-serif; color: #ffd36b; background: rgba(0,0,0,.6); border-radius: 3px; padding: 0 4px; }
+.usel-box { position: absolute; pointer-events: none; outline: calc(2px * var(--k, 1)) solid #36c3ff; z-index: 5; }
+.usel-box .uh { position: absolute; width: calc(10px * var(--k, 1)); height: calc(10px * var(--k, 1)); margin: calc(-5px * var(--k, 1)) 0 0 calc(-5px * var(--k, 1)); background: #fff; border: calc(2px * var(--k, 1)) solid #36c3ff; border-radius: 50%; pointer-events: auto; box-sizing: border-box; }
+.usel-box .umid { position: absolute; left: 50%; top: 50%; width: calc(16px * var(--k, 1)); height: calc(16px * var(--k, 1)); margin: calc(-8px * var(--k, 1)) 0 0 calc(-8px * var(--k, 1)); border: calc(2px * var(--k, 1)) solid #fff; border-radius: 50%; opacity: .8; }
+.uanchor { position: absolute; width: calc(14px * var(--k, 1)); height: calc(14px * var(--k, 1)); margin: calc(-7px * var(--k, 1)) 0 0 calc(-7px * var(--k, 1)); border: calc(2px * var(--k, 1)) solid #ffd36b; transform: rotate(45deg); pointer-events: none; z-index: 6; }
+#ufloat { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 6px; z-index: 10; }
+#ufloat button { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 6px; border: 1px solid #3a3a43; background: #1d1d22; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+#ufloat button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#ufloat button.red { color: #f06a62; padding: 0 9px; }
+#ufloat button:hover { background: #2a2a31; }
+#uhint { position: absolute; left: 10px; top: 8px; right: 10px; font-size: 10.5px; color: var(--dim); line-height: 1.5; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#uhint b { color: var(--muted); font-weight: 600; }
+body.running #uhint { display: none; }
+
+/* แผงขวา */
+.uhead { display: flex; align-items: center; gap: 6px; padding: 12px 12px 2px; }
+.uname { flex: 1; min-width: 0; height: 28px; border-radius: 5px; border: 1px solid transparent; background: transparent; color: var(--text); font: 600 15px "IBM Plex Sans Thai", Inter, sans-serif; padding: 0 5px; }
+.uname:hover, .uname:focus { border-color: var(--ln); background: #121215; outline: none; }
+.utitle { font-size: 14px; padding: 4px 5px; }
+.umore { width: 26px; height: 26px; border: 0; border-radius: 5px; background: transparent; color: #b9b9c4; cursor: pointer; font-size: 14px; }
+.umore:hover { background: var(--p3); }
+.uidx { padding: 0 17px 10px; font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.uidx b { font: 600 11px var(--mono); color: #c9c9d2; }
+.uidx button { border: 0; background: transparent; color: #b9b9c4; cursor: pointer; font-size: 12px; padding: 0 3px; border-radius: 3px; }
+.uidx button:hover { background: var(--p3); color: #fff; }
+.usec { margin: 0 8px 8px; border-radius: 8px; border: 1px solid var(--ln); background: #1a1a1e; }
+.usec.open { border-color: #3c4a6e; }
+.usech { width: 100%; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
+.usech i { margin-left: auto; font-style: normal; color: var(--dim); font-weight: 400; }
+.usec.open > .usech .larr { transform: rotate(90deg); }
+.usecb { display: none; padding: 2px 10px 12px; flex-direction: column; gap: 6px; }
+.usec.open > .usecb { display: flex; }
+.ulab { font-size: 11px; color: #c4c4cc; margin-top: 4px; }
+.urowp { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.urowp .ulab { margin: 0; }
+.unote { font-size: 10.5px; color: var(--dim); line-height: 1.55; }
+.unote.pad { padding: 0 17px 10px; }
+.ugrid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.unum { display: flex; align-items: center; height: 28px; border-radius: 6px; background: #121215; border: 1px solid var(--ln); overflow: hidden; }
+.unum span { flex: none; min-width: 22px; height: 100%; display: grid; place-items: center; padding: 0 6px; font: 600 10.5px var(--mono); color: #fff; background: #34343c; }
+.unum.x span { background: #b8352f; } .unum.y span { background: #3d8f3a; } .unum.w span { background: #3b5fb0; }
+.unum input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--text); font: 11.5px var(--mono); padding: 0 7px; outline: none; -moz-appearance: textfield; }
+.unum input::-webkit-inner-spin-button { opacity: .4; }
+.udd { height: 28px; border-radius: 6px; background: #121215; border: 1px solid var(--ln); color: var(--text); font: inherit; font-size: 11.5px; padding: 0 6px; cursor: pointer; outline: none; width: 100%; }
+.udd.sm { width: 74px; height: 24px; flex: none; }
+.uanrow { display: grid; grid-template-columns: 1fr 58px; gap: 8px; align-items: center; }
+.upick { position: relative; width: 58px; height: 46px; border-radius: 6px; background: #121215; border: 1px solid var(--ln); }
+.upick::before { content: ""; position: absolute; inset: 9px; border: 1px dashed #4a4a55; }
+.upick button { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 0; padding: 0; border-radius: 50%; background: #55555f; cursor: pointer; }
+.upick button:hover { background: #9a9aa6; }
+.upick button.on { background: #ffd36b; box-shadow: 0 0 0 3px rgba(255,211,107,.25); }
+.usw { width: 38px; height: 20px; flex: none; border-radius: 10px; border: 0; background: #3a3a43; cursor: pointer; position: relative; padding: 0; transition: background .15s; }
+.usw i { position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #c9c9d2; transition: left .15s; }
+.usw.on { background: var(--acc); }
+.usw.on i { left: 21px; background: #fff; }
+.ucolor { display: flex; align-items: center; gap: 4px; height: 28px; border-radius: 6px; background: #121215; border: 1px solid var(--ln); padding: 0 6px 0 4px; }
+.ucolor input[type="color"] { width: 20px; height: 20px; border: 1px solid #55555f; border-radius: 3px; padding: 0; background: none; cursor: pointer; }
+.ucolor input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.ucolor input[type="color"]::-webkit-color-swatch { border: 0; }
+.uhex { flex: 1; min-width: 0; height: 22px; border: 0; background: transparent; color: var(--text); font: 11.5px var(--mono); outline: none; }
+.ualpha { width: 40px; height: 22px; border: 0; border-left: 1px solid var(--ln); background: transparent; color: var(--text); font: 11.5px var(--mono); text-align: right; outline: none; -moz-appearance: textfield; }
+.upct { font-size: 10.5px; color: var(--dim); }
+.ualign { display: flex; gap: 4px; }
+.ualign button { width: 30px; height: 28px; border: 1px solid var(--ln); border-radius: 6px; background: #121215; color: #c9c9d2; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.ualign button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.ualign button.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+.ualign .ugap { flex: 1; }
+.uta { min-height: 90px; resize: vertical; border-radius: 6px; background: #121215; border: 1px solid var(--ln); color: var(--text); font: 12px "IBM Plex Sans Thai", Inter, sans-serif; padding: 8px; outline: none; }
+.uta:focus, .utext:focus, .uhex:focus { border-color: var(--acc); }
+.utext { height: 28px; border-radius: 6px; background: #121215; border: 1px solid var(--ln); color: var(--text); font: 16px "IBM Plex Sans Thai", sans-serif; padding: 0 8px; outline: none; }
+.uimg { display: flex; gap: 6px; }
+.uimg button { flex: 1; height: 28px; border-radius: 6px; border: 1px solid var(--ln); background: #232328; color: var(--text); font: inherit; font-size: 11.5px; cursor: pointer; }
+.uimg button:hover { background: #2c2c33; }
+.uuse { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: 6px; background: #121215; border: 1px solid var(--ln); font-size: 11.5px; }
+.uuse label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.uuse .uon { padding-left: 20px; color: var(--muted); font-size: 10.5px; }
+.uuse .uon.dis { opacity: .4; }
+.urt { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 4px 0 6px; border-radius: 6px; font-size: 11.5px; }
+.urt:hover { background: var(--p2); }
+.urt .un { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.urt .tk { font-style: normal; width: 18px; text-align: center; color: var(--muted); }
+body.running #uleft { opacity: .55; pointer-events: none; }
+
+/* export-as-app button in the UI editor header */
+.uib.uxapp { width: auto; padding: 0 10px; font-size: 12px; color: #f0c27a; border: 1px solid #5a4526; background: #2e2618; }
+.uib.uxapp:hover { background: #3a2f1c; border-color: #e0a24e; color: #fff; }.uib.uxapp.ut { color: #9fe0b0; border-color: #2f5a3c; background: #1b2a20; }
+.uib.uxapp.ut:hover { background: #22382a; border-color: #4caf72; }

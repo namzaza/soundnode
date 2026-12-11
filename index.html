@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="author" content="น้ำ กรวิชญ์">
   <title>SoundNode — ห้องแล็บฟิสิกส์เสียง</title>
+  <meta name="description" content="ห้องแล็บฟิสิกส์เสียงแบบต่อโหนด — สร้าง วิเคราะห์ และฟังคลื่นเสียง">
+  <meta name="theme-color" content="#1a1a1d">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SoundNode">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
@@ -37,7 +46,7 @@
     <div class="sep"></div>
     <button class="pill" id="btnSync" title="ให้ตัวกำเนิดคลื่นทุกตัวเริ่มพร้อมกัน เพื่อจัดเฟสใหม่">⟲ ซิงก์เฟส</button>
     <button class="pill ghost" id="btnClear" title="ล้างกราฟทั้งหมด (เลิกทำได้ด้วย Ctrl+Z)">ล้าง</button>
-    <input id="fileIn" type="file" accept=".json,application/json" hidden>
+    <input id="fileIn" type="file" accept=".snode,.snproj,.snui,.json" hidden>
     <span id="sr" class="sr">—</span>
   </header>
 
@@ -93,6 +102,7 @@
         <button data-a="flow" id="btnFlow" title="แสดงการไหล: ทิศทางสัญญาณ ค่าบนเส้น และลำดับการทำงาน (L)"><svg viewBox="0 0 20 20"><circle cx="5.5" cy="14.5" r="1.6" class="f"/><path d="M4 9.5 a6 6 0 0 1 6.5 6.5 M4 5 a10.5 10.5 0 0 1 11 11"/></svg></button>
         <button data-a="right" class="on" title="แสดง/ซ่อนแผงขวา: คำอธิบายและบันทึก ( ] )"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M12 4 V16 M14 7.5 H15.5 M14 10 H15.5"/></svg></button>
         <button data-a="log" title="บันทึก (Log) และจอภาพสเปกตรัมสด — แสดงที่แผงขวา"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M6 8 L8.5 10 L6 12 M10 12.5 H14"/></svg></button>
+        <button data-a="ui" title="จอ UI: หน้าจอจากไฟล์ “การจัดการ กลุ่มควบคุม UI” — คลิกปุ่มบนจอได้ขณะทำงาน"><svg viewBox="0 0 20 20"><path d="M3 4.5 H17 V14.5 H3 Z M7 17 H13 M10 14.5 V17"/><path d="M6 11.5 H9.5 M6 8 H14"/></svg></button>
         <i class="dsep"></i>
         <button data-a="zoom" class="zoom" title="ระดับการซูม"><span id="zv">100%</span><svg viewBox="0 0 20 20" class="car"><path class="f" d="M6 8 H14 L10 13 Z"/></svg></button>
         <i class="dsep"></i>
@@ -101,10 +111,10 @@
         <button data-a="undo" title="เลิกทำ (Ctrl+Z)"><svg viewBox="0 0 20 20"><path d="M8 5 L4 9 L8 13 M4 9 H12 a4 4 0 0 1 0 8 H10"/></svg></button>
         <button data-a="redo" title="ทำซ้ำ (Ctrl+Y)"><svg viewBox="0 0 20 20"><path d="M12 5 L16 9 L12 13 M16 9 H8 a4 4 0 0 0 0 8 H10"/></svg></button>
         <i class="dsep"></i>
-        <button data-a="save" class="save" title="บันทึกเป็นไฟล์ .json (Ctrl+S) — จุดสีเหลือง = มีการแก้ไขที่ยังไม่บันทึก"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg><i class="dot"></i></button>
+        <button data-a="save" class="save" title="บันทึกเป็นไฟล์ .snode (Ctrl+S) — จุดสีเหลือง = มีการแก้ไขที่ยังไม่บันทึก"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg><i class="dot"></i></button>
         <button data-a="export" class="export" title="ส่งออก: อัดเสียง WAV (R) · ภาพกราฟ PNG · รายงานการทดลอง PDF (P)"><svg viewBox="0 0 20 20"><path d="M10 3 V12 M6.5 6.5 L10 3 L13.5 6.5 M4 11 V16 H16 V11"/></svg><i class="recdot"></i></button>
         <button data-a="proj" title="โปรเจกต์: บันทึก/นำเข้าทุกแท็บพร้อมไฟล์เสียง (Ctrl+Shift+S)"><svg viewBox="0 0 20 20"><path d="M3 6 H7 L8.5 7.5 H14 V9 M3 6 V15 H5 M6 10 H10 L11.5 11.5 H17 V16 H6 Z"/></svg></button>
-        <button data-a="open" title="เปิดไฟล์การทดลอง .json หรือโปรเจกต์ .snproj.json"><svg viewBox="0 0 20 20"><path d="M4 5 H8 L10 7 H16 V15 H4 Z M10 13 V9 M8 11 L10 9 L12 11"/></svg></button>
+        <button data-a="open" title="เปิดไฟล์การทดลอง .snode · โปรเจกต์ .snproj · ไฟล์ UI .snui (อ่านไฟล์ .json แบบเก่าได้)"><svg viewBox="0 0 20 20"><path d="M4 5 H8 L10 7 H16 V15 H4 Z M10 13 V9 M8 11 L10 9 L12 11"/></svg></button>
       </div>
     </div>
 
@@ -134,9 +144,25 @@
   <div id="toast"></div>
 </div>
 
-<script src="js/nodes.js"></script>
+<!-- นิยามโหนด แยกไฟล์ตามหมวด: core.js ต้องมาก่อน help.js ต้องมาท้ายสุด -->
+<script src="js/nodes/core.js"></script>
+<script src="js/nodes/source.js"></script>
+<script src="js/nodes/event.js"></script>
+<script src="js/nodes/flow.js"></script>
+<script src="js/nodes/action.js"></script>
+<script src="js/nodes/query.js"></script>
+<script src="js/nodes/calc.js"></script>
+<script src="js/nodes/process.js"></script>
+<script src="js/nodes/analyze.js"></script>
+<script src="js/nodes/output.js"></script>
+<script src="js/nodes/ui.js"></script>
+<script src="js/nodes/help.js"></script>
 <script src="js/presets.js"></script>
+<script src="js/snfile.js"></script>
+<script src="js/pwa.js"></script>
+<script src="js/ui-runtime.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/export-app.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
