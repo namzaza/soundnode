@@ -130,6 +130,89 @@ body.shell { margin: 0; overflow: hidden; background: #151518; }
 .preset.active::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--c-source); }
 .preset.active .f { color: var(--c-source); }
 
+/* ---------- คลังโหนด: หมวดพับเก็บได้ (เมนูคลิกขวา + แผงซ้าย) ---------- */
+.lib { display: flex; flex-direction: column; gap: 6px; position: relative; }
+.lbar { display: flex; gap: 6px; align-items: center; }
+.lsearch { flex: 1; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 15px; background: #26262c; border: 1px solid #303038; min-width: 0; cursor: text; }
+.lsearch:focus-within { border-color: #55555f; }
+.lsearch svg { width: 14px; height: 14px; flex: none; fill: none; stroke: #b9b9c4; stroke-width: 1.8; stroke-linecap: round; }
+.lsearch input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--text); font: inherit; font-size: 11.5px; }
+.lfilt { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 1px solid #303038; background: #26262c; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.lfilt svg { width: 15px; height: 15px; fill: none; stroke: #c9c9d2; stroke-width: 1.7; stroke-linejoin: round; }
+.lfilt:hover, .lfilt.on { border-color: #e3b23c; }
+.lfilt.on svg { stroke: #e3b23c; fill: rgba(227, 178, 60, .25); }
+.lfmenu { display: flex; flex-direction: column; gap: 1px; padding: 4px; border-radius: 8px; background: #1a1a1f; border: 1px solid #35353d; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }
+.lfmenu[hidden], .lchip[hidden] { display: none; }
+.lft { display: flex; align-items: center; gap: 7px; border: 0; background: transparent; color: var(--muted); padding: 5px 8px; border-radius: 5px; cursor: pointer; font: inherit; font-size: 11.5px; text-align: left; }
+.lft:hover { background: #26262c; color: var(--text); }
+.lft.on { background: #2e2a1c; color: #f0c860; }
+.lft .pn { flex: 1; }
+.lft .pc { font: 9.5px var(--mono); color: var(--dim); }
+.lchip { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #f0c860; background: #2a2618; border: 1px solid #4a4026; border-radius: 6px; padding: 2px 4px 2px 8px; }
+.lchip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 4px; }
+.lgroups { display: flex; flex-direction: column; gap: 4px; }
+.lg[hidden] { display: none; }
+.lgh { width: 100%; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: #2a2a30; color: var(--text); cursor: pointer; font: inherit; font-size: 11.5px; text-align: left; }
+.lgh:hover { background: #313138; }
+.lg.open > .lgh { background: color-mix(in srgb, var(--c) 18%, #26262c); border-color: color-mix(in srgb, var(--c) 35%, transparent); }
+.larr { width: 0; height: 0; border-left: 5px solid #c9c9d2; border-top: 4px solid transparent; border-bottom: 4px solid transparent; flex: none; transition: transform .15s; margin: 0 2px; }
+.lg.open > .lgh .larr, .pg.open > .pgh .larr { transform: rotate(90deg); }
+.lic { width: 18px; height: 18px; flex: none; display: grid; place-items: center; color: var(--c); }
+.lic svg { width: 16px; height: 16px; }
+.lgh .lnm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcnt { font: 9.5px var(--mono); color: #b9b9c4; background: #1c1c21; border-radius: 9px; padding: 1px 7px; flex: none; }
+.lgb { display: none; padding: 3px 0 4px 10px; margin-left: 8px; border-left: 1.5px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.lg.open > .lgb { display: block; }
+.lgb [hidden] { display: none !important; }
+.lib.empty .lgroups::after { content: 'ไม่พบโหนดที่ค้นหา'; color: var(--dim); font-size: 11px; padding: 6px 4px; }
+.litem { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent; padding: 5px 8px; border-radius: 5px; cursor: pointer; font: inherit; font-size: 11.5px; color: var(--text); }
+.litem::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: var(--c); flex: none; }
+.litem:hover { background: #2a2a31; }
+/* เมนูคลิกขวาแบบคลังโหนด */
+.menu.libmenu { width: 290px; padding: 10px; background: #222227; border-radius: 12px; }
+.menu.libmenu .mtitle { font-size: 12px; padding: 0 2px 8px; margin-bottom: 8px; }
+.menu.libmenu > button.paste { margin-bottom: 6px; }
+.menu .lib button::before { display: none; }
+.menu .lib .litem::before { display: block; }
+.menu .lib button { width: auto; }
+.menu .lib .lgh, .menu .lib .litem { width: 100%; }
+.menu .lib .lfilt { width: 30px; display: grid; padding: 0; }
+.menu .lib .lgh { padding: 0 8px; }
+
+/* ---------- การทดลอง: หมวดพับเก็บได้ ---------- */
+.pg { margin-bottom: 4px; }
+.pgh { width: 100%; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: #232328; color: var(--text); cursor: pointer; font: inherit; font-size: 11.5px; text-align: left; }
+.pgh:hover { background: #2c2c32; }
+.pg.open > .pgh { background: #28282e; border-color: #34343b; }
+.pg.hasact > .pgh .pgn { color: var(--c-source); }
+.pgh .pgi { width: 16px; text-align: center; flex: none; font-size: 12px; }
+.pgh .pgn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pgb { display: none; padding: 3px 0 2px 6px; }
+.pg.open > .pgb { display: block; }
+
+/* ---------- สัญญาณของโปรเจกต์ ---------- */
+.addsig { border-color: #2a3d4a; background: #172530; color: #6fc3f0; }
+.addsig:hover { background: #1d3140; }
+.sigc { background: var(--panel-2); border: 1px solid var(--line); border-left: 2px solid #6fc3f0; border-radius: 7px; padding: 5px 6px; margin-bottom: 6px; }
+.sigc .sr1 { display: flex; align-items: center; gap: 5px; }
+.sigc .sarr { width: 16px; height: 18px; border: 0; background: transparent; cursor: pointer; padding: 0; display: grid; place-items: center; flex: none; }
+.sigc .sarr::before { content: ""; border-left: 5px solid #8a8a95; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform .15s; }
+.sigc.open .sarr::before { transform: rotate(90deg); }
+.sigc .sn { flex: 1; min-width: 0; height: 22px; background: transparent; border: 1px solid transparent; border-radius: 4px; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; padding: 0 4px; }
+.sigc .sn:hover, .sigc .sn:focus { border-color: #3a3a44; background: #18181c; outline: none; }
+.sigc .sc { font-size: 10px; color: var(--dim); white-space: nowrap; cursor: pointer; }
+.sigc .sx, .sigc .spx { width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: var(--dim); cursor: pointer; padding: 0; font-size: 13px; line-height: 1; flex: none; }
+.sigc .sx:hover, .sigc .spx:hover { background: #3a2226; color: #f0584e; }
+.sigc .sbody { display: none; padding: 5px 0 1px 4px; }
+.sigc.open .sbody { display: block; }
+.sigc .sp { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.sigc .si { width: 14px; text-align: center; font: 9.5px var(--mono); color: var(--dim); flex: none; }
+.sigc .spn { flex: 1; min-width: 0; height: 22px; background: #18181c; border: 1px solid #303038; border-radius: 4px; color: var(--text); font: inherit; font-size: 11px; padding: 0 5px; }
+.sigc .spt { width: 86px; flex: none; height: 22px; font-size: 10.5px; }
+.sigc .spadd { width: 100%; height: 22px; margin-top: 2px; border: 1px dashed #34404a; border-radius: 5px; background: transparent; color: #6fc3f0; font: inherit; font-size: 10.5px; cursor: pointer; }
+.sigc .spadd:hover { background: #172530; }
+.sigc .spadd:disabled { opacity: .4; cursor: default; }
+
 /* แท็บหมวดย่อยของแผงโหนด */
 #paltabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 2px 6px; }
 .ptab { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 12px; border: 1px solid #2e2e35; background: #1b1b20; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; transition: background .12s, color .12s, border-color .12s; }

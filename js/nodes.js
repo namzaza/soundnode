@@ -1236,38 +1236,62 @@
   };
 
   /* ---------------- สัญญาณ (ส่ง ↔ รับตามชื่อ) ---------------- */
+  /* สัญญาณของโปรเจกต์: สร้างที่แผงซ้าย (ชื่อ + พารามิเตอร์ที่มีชื่อและประเภท) ใช้ร่วมกันทุกไฟล์ในโปรเจกต์
+   * ส่งสัญญาณในไฟล์หนึ่ง → “เมื่อได้รับสัญญาณ” ชื่อเดียวกันในทุกไฟล์ที่เปิดอยู่ทำงาน */
+  const SIG_TYPES = [['num', 'ตัวเลข'], ['int', 'จำนวนเต็ม'], ['bool', 'จริง/เท็จ'], ['text', 'ข้อความ'], ['list', 'รายการ'], ['any', 'ค่าใดก็ได้']];
+  const SIG_MAX = 8;
+  const sigTypeName = (t) => (SIG_TYPES.find((x) => x[0] === t) || ['', 'ค่าใดก็ได้'])[1];
+  function sigCoerce(v, t) {
+    if (t === 'list') return Array.isArray(v) ? v.slice() : v == null || v === '' ? [] : [val(v)];
+    if (t === 'text') return Array.isArray(v) ? v.join(', ') : typeof v === 'number' ? String(+v.toFixed(6)) : String(v == null ? '' : v);
+    if (Array.isArray(v)) v = v.length;
+    if (t === 'bool') return v === true || (typeof v === 'number' ? v !== 0 : !!v && v !== '0' && v !== 'false') ? 1 : 0;
+    if (t === 'num' || t === 'int') { const x = typeof v === 'number' ? v : parseFloat(v); const y = isFinite(x) ? x : 0; return t === 'int' ? Math.round(y) : y; }
+    return val(v);
+  }
+  window.SN_SIGTYPES = SIG_TYPES; window.SN_sigCoerce = sigCoerce;
+  // ป้ายช่องตามนิยามสัญญาณ เช่น “ความถี่ · ตัวเลข”
+  const sigParamLabel = (n, d, env) => { const s = env && env.sigDef(n.params.name); const p = s && s.params[d.item]; return p ? `${p.name} · ${sigTypeName(p.type)}` : null; };
+
   DEFS.signal = {
     title: 'ส่งสัญญาณ', cat: 'action',
-    desc: 'ส่งสัญญาณตามชื่อพร้อมพารามิเตอร์ → ทุกโหนด “เมื่อได้รับสัญญาณ” ชื่อเดียวกันทำงาน',
+    desc: 'ส่งสัญญาณของโปรเจกต์พร้อมพารามิเตอร์ → “เมื่อได้รับสัญญาณ” ชื่อเดียวกันทำงาน ทุกไฟล์ที่เปิดอยู่ในโปรเจกต์',
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
-      { key: 'name', label: 'ชื่อสัญญาณ', kind: 'text', def: 'สัญญาณ1' },
-      ...itemParams('p', 8, (i) => `พารามิเตอร์ ${i + 1}`, { anyval: true }),
-      { key: 'count', label: '', kind: 'counter', def: 1, min: 0, max: 8, prefix: 'p', add: '+ สร้างพารามิเตอร์ส่ง', rm: '− ลบพารามิเตอร์' },
+      { key: 'name', label: 'สัญญาณ', kind: 'sigdef', def: '' },
+      ...itemParams('p', SIG_MAX, (i) => `พารามิเตอร์ ${i + 1}`, { kind: 'anyval', anyval: true }),
+      { key: 'count', label: '', kind: 'hidden', def: 0 },
     ],
+    plabel: sigParamLabel,
     run(n, env) {
-      const vals = [];
-      for (let i = 0; i < (+n.pe.count || 0); i++) { const v = n.pe['p' + i]; vals.push(Array.isArray(v) ? v.slice() : val(v)); }
-      env.signal(n.pe.name, vals);
-      n._last = vals; n._sent = (n._sent || 0) + 1;
+      const s = env.sigDef(n.pe.name);
+      if (!s) { n._err = n.pe.name ? `ไม่มีสัญญาณ “${n.pe.name}” ในโปรเจกต์` : 'ยังไม่ได้เลือกสัญญาณ'; env.log(`${n.title}: ${n._err} — สร้างที่แผงซ้าย “สัญญาณของโปรเจกต์”`, 'warn', n); return 0; }
+      const vals = s.params.map((p, i) => sigCoerce(n.pe['p' + i], p.type));
+      const reached = env.signal(s.name, vals);
+      n._err = null; n._last = vals; n._sent = (n._sent || 0) + 1; n._files = reached;
       return 0;
     },
-    readout(n) { return n._last == null ? notYet : `<b>ส่ง “${esc(n.pe.name)}”</b> ${n._sent} ครั้ง${n._last.length ? ' · ' + n._last.map(nice).join(', ') : ''}`; },
+    readout(n) {
+      if (n._err) return `<span class="na">${esc(n._err)}</span>`;
+      if (n._last == null) return notYet;
+      return `<b>ส่ง “${esc(n.pe.name)}”</b> ${n._sent} ครั้ง${n._last.length ? ' · ' + n._last.map(nice).join(', ') : ''}${n._files > 1 ? `<br><span class="na">ถึง ${n._files} ไฟล์ที่เปิดอยู่</span>` : ''}`;
+    },
   };
 
   DEFS.ev_signal = {
     title: 'เมื่อได้รับสัญญาณ', cat: 'event',
-    desc: 'ทำงานเมื่อมีโหนด “ส่งสัญญาณ” ชื่อเดียวกันส่งมา พร้อมค่าพารามิเตอร์',
+    desc: 'ทำงานเมื่อมีการส่งสัญญาณของโปรเจกต์ชื่อนี้ (จากไฟล์ใดก็ได้ในโปรเจกต์) พร้อมค่าพารามิเตอร์',
     inputs: [], outputs: [], exec: { in: false, outs: [''] },
-    vouts: Array.from({ length: 8 }, (_, i) => `พารามิเตอร์ ${i + 1}`), vcount: (n) => +n.params.count || 0,
+    vouts: Array.from({ length: SIG_MAX }, (_, i) => `พารามิเตอร์ ${i + 1}`), vcount: (n) => +n.params.count || 0,
+    vlabels(n, env) { const s = env && env.sigDef(n.params.name); return s ? s.params.map((p) => `${p.name} · ${sigTypeName(p.type)}`) : null; },
     params: [
-      { key: 'name', label: 'ชื่อสัญญาณ', kind: 'sigselect', def: 'สัญญาณ1' },
-      { key: 'count', label: '', kind: 'counter', def: 1, min: 0, max: 8, vouts: true, add: '+ เพิ่มพารามิเตอร์รับ', rm: '− ลบพารามิเตอร์' },
+      { key: 'name', label: 'สัญญาณ', kind: 'sigdef', def: '' },
+      { key: 'count', label: '', kind: 'hidden', def: 0 },
     ],
     readout(n) {
       if (!n._got) return '<span class="na">รอสัญญาณ</span>';
       const c = +n.params.count || 0;
-      return `<b>ได้รับ</b> ${n._got} ครั้ง${c ? ' · ' + n.vout.slice(0, c).map(nice).join(', ') : ''}`;
+      return `<b>ได้รับ</b> ${n._got} ครั้ง${c ? ' · ' + n.vout.slice(0, c).map(nice).join(', ') : ''}${n._from ? `<br><span class="na">จากไฟล์ “${esc(n._from)}”</span>` : ''}`;
     },
   };
 
@@ -1863,8 +1887,8 @@
     list_has: ['ได้ 1 ถ้ามีค่านี้ในรายการ ไม่มีได้ 0', 'ต่อเข้า “เงื่อนไข” ของสองสาขาได้ทันที เช่น ถ้ายังไม่มีโน้ตนี้ ค่อยแทรก'],
     list_len: ['ให้จำนวนค่าในรายการ', 'ID สุดท้าย = ความยาว − 1 · ใช้ร่วมกับ % เพื่อวนกลับไป ID 0'],
     list_make: ['พิมพ์ค่าหรือต่อเส้น ◆ เข้าแต่ละช่อง (ช่องแรก = ID 0)', 'กด + เพิ่มค่า / − ลบค่า (สูงสุด 16 ค่า)', 'นำ ◆ รายการ ไปใช้กับโหนดรายการอื่น หรือ “ตั้งค่าตัวแปรโหนดกราฟ” เพื่อเก็บลงตัวแปรรายการ'],
-    signal: ['ตั้งชื่อสัญญาณ เช่น “เล่นโน้ต”', 'กด + สร้างพารามิเตอร์ส่ง เพื่อแนบค่าไปด้วย (สูงสุด 8 ค่า ส่งรายการได้)', 'ทุกโหนด “เมื่อได้รับสัญญาณ” ที่เลือกชื่อเดียวกันจะทำงาน — ไม่ต้องลากเส้นข้ามกราฟ'],
-    ev_signal: ['เลือกชื่อสัญญาณที่ตั้งไว้ในโหนด “ส่งสัญญาณ”', 'กด + เพิ่มพารามิเตอร์รับ ให้จำนวนเท่ากับฝั่งส่ง แล้วใช้ ◆ พารามิเตอร์ 1, 2, …', 'ช่วยแยกกราฟเป็นส่วน ๆ เหมือนเรียกฟังก์ชัน'],
+    signal: ['สร้างสัญญาณที่แผงซ้าย “สัญญาณของโปรเจกต์”: ตั้งชื่อ แล้วเพิ่มพารามิเตอร์ (ชื่อ + ประเภท) สูงสุด 8 ตัว', 'เลือกสัญญาณในโหนดนี้ → ช่องพารามิเตอร์ขึ้นตามนิยามให้เอง ค่าที่ส่งถูกแปลงตามประเภท', 'ทุกโหนด “เมื่อได้รับสัญญาณ” ชื่อเดียวกัน ในทุกไฟล์ที่เปิดอยู่ในโปรเจกต์ จะทำงาน — ไม่ต้องลากเส้นข้ามกราฟ'],
+    ev_signal: ['เลือกสัญญาณของโปรเจกต์ → จุด ◆ ออกขึ้นตามชื่อพารามิเตอร์ของสัญญาณนั้น', 'รับได้จากไฟล์ใดก็ได้ในโปรเจกต์ที่เปิดอยู่ (แท็บที่ยังไม่เปิดไม่ได้รับ)', 'ช่วยแยกงานเป็นส่วน ๆ หรือแยกเป็นหลายไฟล์ เหมือนเรียกฟังก์ชัน'],
   };
   Object.entries(HELP).forEach(([k, v]) => { if (DEFS[k]) DEFS[k].help = v; });
 

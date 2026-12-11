@@ -22,6 +22,14 @@
     real: 'ลดกำแพงการเรียนรู้ฟิสิกส์และวิศวกรรมเสียง ให้ครูและนักเรียนทุกคนมีห้องแล็บเสียงฟรีในเบราว์เซอร์ ไม่ต้องมีออสซิลโลสโคปราคาแพง และยังใช้ “มองเห็นเสียง” เพื่อช่วยผู้บกพร่องทางการได้ยินได้',
   };
 
+  // หมวดของการทดลอง (แผงซ้าย แสดงเป็นหมวดพับเก็บได้) — การทดลองที่ไม่อยู่ในหมวดใดไปอยู่ “อื่น ๆ”
+  window.SN_PRESET_GROUPS = [
+    { id: 'wave', name: 'คลื่นและการซ้อนทับ', icon: '〰', ids: ['interference', 'cancel', 'beats', 'harmonics'] },
+    { id: 'filter', name: 'ตัวกรองและการตัดเสียง', icon: '◐', ids: ['lowpass', 'notch', 'anc', 'comb', 'mic'] },
+    { id: 'logic', name: 'ตัวแปรและลอจิกกราฟ', icon: '⑂', ids: ['calc', 'lfo', 'protect', 'zones', 'notes'] },
+    { id: 'system', name: 'ระบบเสียงจำลอง', icon: '🏗', ids: ['playlist', 'studio', 'melody', 'train', 'crossing', 'voice'] },
+  ];
+
   window.SN_PRESETS = [
     {
       id: 'interference', title: 'การแทรกสอดของคลื่น', tag: 'A_รวม = 2A·|cos(φ/2)|',
@@ -705,6 +713,7 @@
     /* ---------- รายการโน้ต + สัญญาณ: ซีเควนเซอร์ทำนอง ---------- */
     {
       id: 'melody', title: 'ซีเควนเซอร์ทำนอง (รายการ + สัญญาณ)', tag: 'ตัวแปรรายการ · แทรก/ลบ/ตั้งค่า/ค้นหา · ส่ง ↔ รับสัญญาณ',
+      signals: [{ name: 'เล่นโน้ต', params: [{ name: 'ความถี่', type: 'num' }, { name: 'ลำดับโน้ต', type: 'int' }] }],
       vars: [
         { name: 'ทำนอง', value: [261.63, 293.67, 329.63, 392, 440], type: 'list', unit: 'Hz', desc: 'โน้ตที่เล่นวนไป ID เริ่มจาก 0 — พิมพ์แก้ได้ คั่นด้วยจุลภาค' },
         { name: 'ตำแหน่ง', value: 0, min: 0, max: 15, type: 'int', step: 1, unit: 'ID', desc: 'ID ของโน้ตที่จะเล่นถัดไป' },
@@ -825,6 +834,7 @@
     /* ---------- ระบบเสียงประกาศรถไฟฟ้า: รายการไฟล์เสียง + สัญญาณ ---------- */
     {
       id: 'train', title: 'ระบบเสียงประกาศรถไฟฟ้า', tag: 'รายการไฟล์เสียง · สถานีถัดไป → รับค่าตาม ID → เล่นเสียงประกาศ',
+      signals: [{ name: 'รถใกล้ถึงสถานี', params: [{ name: 'ID สถานี', type: 'int' }] }],
       vars: [
         { name: 'ไฟล์ประกาศ', type: 'list', unit: '', desc: 'เสียงประกาศของแต่ละสถานี เรียงตาม ID (เริ่ม 0)',
           value: ['audio/station/01-siam.wav', 'audio/station/02-chidlom.wav', 'audio/station/03-phloenchit.wav', 'audio/station/04-nana.wav', 'audio/station/05-asok.wav'] },

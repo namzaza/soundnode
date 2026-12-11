@@ -19,14 +19,16 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
     del(k) { try { localStorage.removeItem(k); } catch (e) {} },
   };
-  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map() };
+  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map(), signals: [] };
 
   /* ---------- โหลดแท็บที่เปิดค้างไว้ (ย้ายข้อมูลจากรุ่นก่อนให้อัตโนมัติ) ---------- */
   const saved = ls.get(TABS_KEY);
   if (saved && Array.isArray(saved.list) && saved.list.length) {
     S.list = saved.list.map((d) => ({ id: d.id, name: d.name || 'ไฟล์', named: !!d.named }));
     S.cur = saved.cur; if (saved.project) S.project = saved.project;
+    if (Array.isArray(saved.signals)) S.signals = saved.signals;
   } else {
+    const ls0 = ls.get('soundnode.signals'); if (Array.isArray(ls0)) S.signals = ls0;
     const old = ls.get('soundnode.docs');            // รุ่นที่มีแท็บแต่ทำงานทีละไฟล์
     if (old && Array.isArray(old.list) && old.list.length) {
       old.list.forEach((d) => { const id = newId() + S.list.length; if (d.data) ls.set(DOC(id), d.data); S.list.push({ id, name: d.name || 'ไฟล์', named: !!d.named }); });
@@ -38,7 +40,7 @@
     }
   }
   if (!S.list.some((d) => d.id === S.cur)) S.cur = S.list[0].id;
-  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list });
+  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list, signals: S.signals });
   persist();
 
   /* ---------- หน้าจอ: กรอบของแต่ละแท็บซ้อนกัน แสดงทีละกรอบ (กรอบที่ซ่อนยังทำงานต่อ) ---------- */
@@ -96,6 +98,20 @@
     tabs: () => S.list.map((d) => ({ id: d.id, name: d.name, named: d.named, cur: d.id === S.cur, loaded: S.frames.has(d.id), live: !!S.live.get(d.id) })),
     get: (id) => byId(id),
     get project() { return S.project; },
+    /* สัญญาณของโปรเจกต์: นิยามเก็บที่นี่ที่เดียว ทุกกรอบอ่านร่วมกัน · ส่งสัญญาณ = กระจายไปทุกไฟล์ที่เปิดอยู่ */
+    signals: () => S.signals,
+    setSignals(list, renames) {
+      S.signals = JSON.parse(JSON.stringify(list)); persist();
+      for (const id of S.frames.keys()) { try { const a = app(id); a && a.onSignals && a.onSignals(renames ? JSON.parse(JSON.stringify(renames)) : null); } catch (e) {} }
+    },
+    broadcast(fromId, name, vals) {
+      let k = 0; const from = (byId(fromId) || {}).name;
+      for (const id of S.frames.keys()) {
+        if (id === fromId) continue;
+        try { const a = app(id); if (a && a.receiveSignal) { a.receiveSignal(name, JSON.parse(JSON.stringify(vals)), from); k++; } } catch (e) {}
+      }
+      return k;
+    },
     report(id, live) { if (S.live.get(id) === live) return; S.live.set(id, live); renderAll(); },
     switchTo(id) { if (id !== S.cur) show(id); },
     newDoc(name, data) {
@@ -143,7 +159,7 @@
         const bytes = await idbDo('readonly', (s) => s.get(k));
         if (bytes) audio[k] = await toDataURL(bytes);
       }
-      const proj = { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: S.list.findIndex((d) => d.id === S.cur), files, audio };
+      const proj = { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: S.list.findIndex((d) => d.id === S.cur), signals: S.signals, files, audio };
       const fname = nm.replace(/[\\/:*?"<>|]+/g, '-').trim() + '.snproj.json';
       download(new Blob([JSON.stringify(proj)], { type: 'application/json' }), fname);
       renderAll();
@@ -160,6 +176,7 @@
         S.list.forEach((d) => ls.del(DOC(d.id)));
         S.list = p.files.map((f, i) => { const id = newId() + i; ls.set(DOC(id), f.data && Array.isArray(f.data.nodes) ? f.data : BLANK()); return { id, name: f.name || 'ไฟล์ ' + (i + 1), named: f.named !== false }; });
         S.project = p.name || S.project;
+        S.signals = Array.isArray(p.signals) ? p.signals : [];   // ไฟล์ในโปรเจกต์จะเพิ่มนิยามที่ขาดเองตอนเปิด
         show(S.list[clamp(p.cur | 0, 0, S.list.length - 1)].id);
       }, 0);
       return true;
