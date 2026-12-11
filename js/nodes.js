@@ -61,6 +61,7 @@
   const FONT = '"IBM Plex Sans Thai", "JetBrains Mono", monospace';
 
   const fmtV = (v) => {
+    if (Array.isArray(v)) return nice(v);
     if (v == null || !isFinite(v)) return '—';
     const a = Math.abs(v);
     return a >= 1000 ? v.toFixed(1) : a >= 10 ? v.toFixed(2) : v.toFixed(3);
@@ -345,7 +346,10 @@
    *  run(n, env) → หมายเลขจุดออกที่ไปต่อ | [หลายจุดตามลำดับ] | null (หยุดตรงนี้)
    *  โหนดค้นหา / คำนวณไม่มีเส้นขาว: ถูกคำนวณทุกเฟรม และถูก “ดึงค่าใหม่” ทันทีที่โหนดดำเนินการต้องใช้
    * ===================================================================== */
-  const nice = (v) => (v == null || !isFinite(v) ? '—' : Number.isInteger(+v) ? String(+v) : fmtV(+v));
+  function nice(v) {
+    if (Array.isArray(v)) return '[' + v.slice(0, 10).map(nice).join(', ') + (v.length > 10 ? `, … (${v.length} ค่า)` : '') + ']';
+    return v == null || !isFinite(v) ? '—' : Number.isInteger(+v) ? String(+v) : fmtV(+v);
+  }
   const notYet = '<span class="na">ยังไม่ทำงาน</span>';
 
   /* ---------------- จุดเชื่อมอีเวนต์ (สีชมพู) ---------------- */
@@ -482,10 +486,10 @@
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
       { key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' },
-      { key: 'value', label: 'ค่าตัวแปร', kind: 'num', def: 0, port: true },
+      { key: 'value', label: 'ค่าตัวแปร', kind: 'num', def: 0, port: true, anyval: true },
       { key: 'fire', label: 'ทำให้เกิดอีเวนต์', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่'] },
     ],
-    run(n, env) { n._last = env.setVar(n.pe.name, +n.pe.value, !!n.pe.fire); return 0; },
+    run(n, env) { n._last = env.setVar(n.pe.name, Array.isArray(n.pe.value) ? n.pe.value : +n.pe.value, !!n.pe.fire); return 0; },
     readout(n) { return n._last == null ? notYet : `<b>${esc(n.pe.name)}</b> ← ${nice(n._last)}`; },
   };
 
@@ -507,9 +511,9 @@
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
       { key: 'name', label: 'ชื่อ', kind: 'text', def: 'x' },
-      { key: 'value', label: 'ค่าใหม่', kind: 'num', def: 0, port: true },
+      { key: 'value', label: 'ค่าใหม่', kind: 'num', def: 0, port: true, anyval: true },
     ],
-    run(n, env) { n._last = +n.pe.value; env.locals.set(n.pe.name, n._last); return 0; },
+    run(n, env) { n._last = Array.isArray(n.pe.value) ? n.pe.value.slice() : +n.pe.value; env.locals.set(n.pe.name, n._last); return 0; },
     readout(n) { return n._last == null ? notYet : `<b>${esc(n.pe.name)}</b> ← ${nice(n._last)}`; },
   };
 
@@ -519,7 +523,7 @@
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
       { key: 'text', label: 'ข้อความ', kind: 'text', def: 'ค่าตอนนี้ =' },
-      { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true },
+      { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true, anyval: true },
       { key: 'show', label: 'แสดงค่าด้วย', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่'] },
     ],
     run(n, env) {
@@ -537,8 +541,8 @@
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
       { key: 'text', label: 'สตริง', kind: 'text', def: 'ค่า x = {x}' },
-      { key: 'x', label: 'ค่า {x}', kind: 'num', def: 0, port: true },
-      { key: 'y', label: 'ค่า {y}', kind: 'num', def: 0, port: true },
+      { key: 'x', label: 'ค่า {x}', kind: 'num', def: 0, port: true, anyval: true },
+      { key: 'y', label: 'ค่า {y}', kind: 'num', def: 0, port: true, anyval: true },
       { key: 'level', label: 'ระดับ', kind: 'select', def: 'info', options: [['info', 'ข้อมูล'], ['warn', 'คำเตือน'], ['error', 'ข้อผิดพลาด']] },
       { key: 'screen', label: 'แสดงบนจอด้วย', kind: 'toggle', def: false, labels: ['ใช่', 'ไม่'] },
     ],
@@ -590,7 +594,7 @@
     desc: 'อ่านค่าตัวแปรกราฟ (แผงซ้าย)',
     inputs: [], outputs: [], vouts: ['ค่าตัวแปร'],
     params: [{ key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' }],
-    compute(n, t, env) { const v = env.vars().find((x) => x.name === n.pe.name); return [v ? +v.value : null]; },
+    compute(n, t, env) { const v = env.vars().find((x) => x.name === n.pe.name); return [v ? (Array.isArray(v.value) ? v.value : +v.value) : null]; },
     readout(n) { return `<b>${esc(n.pe.name) || '—'}</b> = ${nice(n.vout[0])}`; },
   };
 
@@ -832,6 +836,193 @@
       return [+n.pe.center + +n.pe.depth * w];
     },
     readout(n) { return `<b>ค่า</b> ${fmtV(n.vout[0])}`; },
+  };
+
+  /* =====================================================================
+   *  รายการ (list) — ตัวแปรที่เก็บได้หลายค่า เรียงตาม ID เริ่มจาก 0
+   *  ช่อง “รายการ”: เลือกตัวแปรรายการในโหนด หรือต่อเส้น ◆ จาก “รับตัวแปรโหนดกราฟ” / “ประกอบรายการ”
+   * ===================================================================== */
+  const LIST = { key: 'list', label: 'รายการ', kind: 'listsel', def: '', port: true, anyval: true };
+  const ID = (v) => Math.round(+v || 0);
+  const findIdx = (a, v) => a.findIndex((x) => Math.abs(x - v) < 1e-9);
+  const outOf = (i, a) => (a.length ? `ID ${i} อยู่นอกรายการ (มี ID 0–${a.length - 1})` : `รายการว่าง ไม่มี ID ${i}`);
+  const lname = (n) => (Array.isArray(n.pe.list) ? 'รายการ' : n.pe.list || 'รายการ');
+  // fn คืนข้อความ = ทำไม่ได้ (แจ้งใน Log), ไม่คืนค่า = สำเร็จ
+  function listDo(n, env, fn, ok) {
+    const r = env.listEdit(n.pe.list, fn);
+    n._temp = false;
+    if (!r) { n._err = 'ยังไม่ได้เลือกตัวแปรรายการ'; n._last = null; }
+    else if (typeof r.res === 'string') { n._err = r.res; n._last = null; }
+    else { n._err = null; n._last = ok(r.arr); n._len = r.arr.length; n._temp = r.temp; }
+    if (n._err) env.log(`${n.title}: ${n._err}`, 'warn', n);
+    return 0;
+  }
+  const listRO = (n) => (n._err ? `<span class="na">${esc(n._err)}</span>` : n._last == null ? notYet
+    : `${n._last} · ยาว ${n._len}${n._temp ? ' <span class="na">(รายการชั่วคราว ไม่ถูกเก็บ)</span>' : ''}`);
+  const itemParams = (prefix, count, label, extra) => Array.from({ length: count }, (_, i) => ({ key: prefix + i, label: label(i), kind: 'num', def: 0, port: true, item: i, ...extra }));
+
+  DEFS.list_insert = {
+    title: 'แทรกค่าลงในรายการ', cat: 'action',
+    desc: 'แทรกค่าใหม่ที่ตำแหน่ง ID (ค่าเดิมเลื่อนไปทีละช่อง) · ID −1 = ต่อท้าย',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [LIST, { key: 'index', label: 'ID แทรก', kind: 'num', def: -1, port: true }, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
+    run(n, env) {
+      const v = +n.pe.value; let at = 0;
+      return listDo(n, env, (a) => { at = ID(n.pe.index); if (at < 0 || at > a.length) at = a.length; a.splice(at, 0, v); }, () => `<b>${esc(lname(n))}[${at}]</b> ← ${nice(v)}`);
+    },
+    readout: listRO,
+  };
+
+  DEFS.list_set = {
+    title: 'ตั้งค่าให้กับรายการ', cat: 'action',
+    desc: 'เขียนทับค่าที่ตำแหน่ง ID ที่มีอยู่แล้ว',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [LIST, { key: 'index', label: 'ID ตั้งค่า', kind: 'num', def: 0, port: true }, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
+    run(n, env) {
+      const v = +n.pe.value, i = ID(n.pe.index);
+      return listDo(n, env, (a) => { if (i < 0 || i >= a.length) return outOf(i, a); a[i] = v; }, () => `<b>${esc(lname(n))}[${i}]</b> = ${nice(v)}`);
+    },
+    readout: listRO,
+  };
+
+  DEFS.list_remove = {
+    title: 'ลบค่าออกจากรายการ', cat: 'action',
+    desc: 'ลบค่าตาม ID หรือตามค่า (ตัวแรกที่พบ) ค่าที่อยู่หลังเลื่อนขึ้นมาแทน',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [
+      LIST,
+      { key: 'mode', label: 'ลบตาม', kind: 'select', def: 'id', options: [['id', 'ID'], ['value', 'ค่า (ตัวแรกที่พบ)']] },
+      { key: 'index', label: 'ID', kind: 'num', def: 0, port: true },
+      { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true },
+    ],
+    run(n, env) {
+      let i = 0, v = 0;
+      return listDo(n, env, (a) => {
+        if (n.pe.mode === 'value') { i = findIdx(a, +n.pe.value); if (i < 0) return `ไม่พบค่า ${nice(+n.pe.value)} ในรายการ`; }
+        else { i = ID(n.pe.index); if (i < 0 || i >= a.length) return outOf(i, a); }
+        v = a.splice(i, 1)[0];
+      }, () => `ลบ <b>ID ${i}</b> (ค่า ${nice(v)})`);
+    },
+    readout: listRO,
+  };
+
+  DEFS.list_clear = {
+    title: 'ล้างรายการ', cat: 'action',
+    desc: 'ลบทุกค่าในรายการ ให้เหลือรายการว่าง',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [LIST],
+    run(n, env) { return listDo(n, env, (a) => { a.length = 0; }, () => `<b>${esc(lname(n))}</b> ว่างแล้ว`); },
+    readout: listRO,
+  };
+
+  DEFS.list_each = {
+    title: 'วนซ้ำรายการ', cat: 'flow',
+    desc: 'ทำทาง “แต่ละรอบ” หนึ่งครั้งต่อหนึ่งค่าในรายการ แล้วไป “เสร็จสิ้น”',
+    inputs: [], outputs: [], vouts: ['ค่า', 'ID'], exec: { in: true, outs: ['แต่ละรอบ', 'เสร็จสิ้น'] },
+    params: [LIST],
+    run(n, env) {
+      const src = env.listOf(n.pe.list);
+      if (!src) { n._last = null; env.log(`${n.title}: ยังไม่ได้เลือกตัวแปรรายการ`, 'warn', n); return 1; }
+      const a = src.slice(0, 1000);             // คัดลอกไว้ก่อน แก้รายการระหว่างวนก็ไม่สับสน
+      a.forEach((v, i) => { n.vout = [v, i]; env.fire(n, 0); });
+      n._last = a.length;
+      return 1;
+    },
+    readout(n) { return n._last == null ? notYet : `<b>วนไปแล้ว</b> ${n._last} ค่า`; },
+  };
+
+  DEFS.list_get = {
+    title: 'รับค่าที่สอดคล้องกับรายการ', cat: 'query',
+    desc: 'อ่านค่าที่ตำแหน่ง ID (เริ่มจาก 0)',
+    inputs: [], outputs: [], vouts: ['ค่า'],
+    params: [LIST, { key: 'index', label: 'ID (เริ่มจาก 0)', kind: 'num', def: 0, port: true }],
+    compute(n, t, env) {
+      const a = env.listOf(n.pe.list), i = ID(n.pe.index);
+      n._a = a; n._i = i;
+      return [a && i >= 0 && i < a.length ? a[i] : null];
+    },
+    readout(n) { return !n._a ? '<span class="na">ยังไม่ได้เลือกรายการ</span>' : n.vout[0] == null ? `<span class="na">${esc(outOf(n._i, n._a))}</span>` : `<b>ID ${n._i}</b> = ${nice(n.vout[0])}`; },
+  };
+
+  DEFS.list_find = {
+    title: 'ค้นหาและส่งคืนรายการ ID', cat: 'query',
+    desc: 'หาว่าค่านี้อยู่ที่ ID ไหน (ตัวแรกที่พบ) ไม่พบ = −1',
+    inputs: [], outputs: [], vouts: ['ID'],
+    params: [LIST, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
+    compute(n, t, env) { const a = env.listOf(n.pe.list); return [a ? findIdx(a, +n.pe.value) : null]; },
+    readout(n) { return n.vout[0] == null ? '<span class="na">ยังไม่ได้เลือกรายการ</span>' : n.vout[0] < 0 ? `ไม่พบ ${nice(n.pe.value)} → <b>−1</b>` : `${nice(n.pe.value)} อยู่ที่ <b>ID ${n.vout[0]}</b>`; },
+  };
+
+  DEFS.list_has = {
+    title: 'รายการนี้มีค่าหรือไม่', cat: 'query',
+    desc: 'ตรวจว่ามีค่านี้ในรายการไหม ได้ 1 (มี) หรือ 0 (ไม่มี)',
+    inputs: [], outputs: [], vouts: ['มีค่า'],
+    params: [LIST, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
+    compute(n, t, env) { const a = env.listOf(n.pe.list); return [a ? (findIdx(a, +n.pe.value) >= 0 ? 1 : 0) : null]; },
+    readout(n) { return n.vout[0] == null ? '<span class="na">ยังไม่ได้เลือกรายการ</span>' : n.vout[0] ? `<b class="yes">มี</b> ${nice(n.pe.value)}` : `<b class="no">ไม่มี</b> ${nice(n.pe.value)}`; },
+  };
+
+  DEFS.list_len = {
+    title: 'รับความยาวรายการ', cat: 'query',
+    desc: 'จำนวนค่าในรายการ (ID สุดท้าย = ความยาว − 1)',
+    inputs: [], outputs: [], vouts: ['ความยาว'],
+    params: [LIST],
+    compute(n, t, env) { const a = env.listOf(n.pe.list); return [a ? a.length : null]; },
+    readout(n) { return n.vout[0] == null ? '<span class="na">ยังไม่ได้เลือกรายการ</span>' : `<b>ยาว</b> ${n.vout[0]} ค่า`; },
+  };
+
+  DEFS.list_make = {
+    title: 'ประกอบรายการ', cat: 'calc',
+    desc: 'รวมหลายค่าเป็นรายการเดียว เพิ่ม/ลบช่องค่าได้',
+    inputs: [], outputs: [], vouts: ['รายการ'],
+    params: [
+      ...itemParams('i', 16, (i) => `ID ${i}`),
+      { key: 'count', label: '', kind: 'counter', def: 3, min: 0, max: 16, prefix: 'i', add: '+ เพิ่มค่า', rm: '− ลบค่า' },
+    ],
+    compute(n) {
+      const c = +n.pe.count || 0, a = [];
+      for (let i = 0; i < c; i++) a.push(+n.pe['i' + i] || 0);
+      if (n._arr && n._arr.length === a.length && n._arr.every((x, i) => x === a[i])) return [n._arr];   // ค่าเดิม → ส่งรายการเดิม
+      n._arr = a;
+      return [a];
+    },
+    readout(n) { return nice(n.vout[0] || []); },
+  };
+
+  /* ---------------- สัญญาณ (ส่ง ↔ รับตามชื่อ) ---------------- */
+  DEFS.signal = {
+    title: 'ส่งสัญญาณ', cat: 'action',
+    desc: 'ส่งสัญญาณตามชื่อพร้อมพารามิเตอร์ → ทุกโหนด “เมื่อได้รับสัญญาณ” ชื่อเดียวกันทำงาน',
+    inputs: [], outputs: [], exec: { in: true, outs: [''] },
+    params: [
+      { key: 'name', label: 'ชื่อสัญญาณ', kind: 'text', def: 'สัญญาณ1' },
+      ...itemParams('p', 8, (i) => `พารามิเตอร์ ${i + 1}`, { anyval: true }),
+      { key: 'count', label: '', kind: 'counter', def: 1, min: 0, max: 8, prefix: 'p', add: '+ สร้างพารามิเตอร์ส่ง', rm: '− ลบพารามิเตอร์' },
+    ],
+    run(n, env) {
+      const vals = [];
+      for (let i = 0; i < (+n.pe.count || 0); i++) { const v = n.pe['p' + i]; vals.push(Array.isArray(v) ? v.slice() : +v); }
+      env.signal(n.pe.name, vals);
+      n._last = vals; n._sent = (n._sent || 0) + 1;
+      return 0;
+    },
+    readout(n) { return n._last == null ? notYet : `<b>ส่ง “${esc(n.pe.name)}”</b> ${n._sent} ครั้ง${n._last.length ? ' · ' + n._last.map(nice).join(', ') : ''}`; },
+  };
+
+  DEFS.ev_signal = {
+    title: 'เมื่อได้รับสัญญาณ', cat: 'event',
+    desc: 'ทำงานเมื่อมีโหนด “ส่งสัญญาณ” ชื่อเดียวกันส่งมา พร้อมค่าพารามิเตอร์',
+    inputs: [], outputs: [], exec: { in: false, outs: [''] },
+    vouts: Array.from({ length: 8 }, (_, i) => `พารามิเตอร์ ${i + 1}`), vcount: (n) => +n.params.count || 0,
+    params: [
+      { key: 'name', label: 'ชื่อสัญญาณ', kind: 'sigselect', def: 'สัญญาณ1' },
+      { key: 'count', label: '', kind: 'counter', def: 1, min: 0, max: 8, vouts: true, add: '+ เพิ่มพารามิเตอร์รับ', rm: '− ลบพารามิเตอร์' },
+    ],
+    readout(n) {
+      if (!n._got) return '<span class="na">รอสัญญาณ</span>';
+      const c = +n.params.count || 0;
+      return `<b>ได้รับ</b> ${n._got} ครั้ง${c ? ' · ' + n.vout.slice(0, c).map(nice).join(', ') : ''}`;
+    },
   };
 
   /* ---------------- ความคิดเห็น ---------------- */
@@ -1242,6 +1433,18 @@
     compare: ['เทียบป้อนค่า 1 กับป้อนค่า 2 ได้ 1 (จริง) หรือ 0 (เท็จ)', 'มักต่อผลลัพธ์เข้า “เงื่อนไข” ของโหนดสองสาขา'],
     expr: ['พิมพ์สูตรโดยใช้ a, b, c และเวลา t เช่น 440 + 3*a^2', 'ใช้ฟังก์ชันได้ เช่น sin, cos, sqrt, abs, log, min, max'],
     convert: ['แปลงค่าให้อยู่ในรูปที่ต้องการ เช่น ปัดเป็นจำนวนเต็มก่อนเข้าหลายสาขา'],
+    list_insert: ['สร้างตัวแปรชนิด “รายการ” ที่แผงซ้ายก่อน (⚙ → ชนิด = รายการ) แล้วเลือกในช่อง “รายการ” หรือต่อเส้น ◆ จาก “รับตัวแปรโหนดกราฟ”', 'ID เริ่มจาก 0 · ค่าเดิมตั้งแต่ ID นั้นเลื่อนไปทีละช่อง', 'ID −1 หรือเกินความยาว = ต่อท้ายรายการ', 'รายการเปลี่ยน → อีเวนต์ “เมื่อตัวแปร…เปลี่ยนแปลง” ทำงานด้วย'],
+    list_set: ['เลือกรายการ ใส่ ID (เริ่มจาก 0) และค่าใหม่', 'เขียนทับค่าเดิมที่ ID นั้น ความยาวรายการไม่เปลี่ยน', 'ID ที่ไม่มีในรายการ → ไม่ทำอะไร และเตือนในบันทึก (Log)'],
+    list_remove: ['ลบตาม ID: ลบค่าที่ตำแหน่งนั้น · ลบตามค่า: ลบค่าแรกที่ตรงกัน', 'ค่าที่อยู่ถัดไปเลื่อนขึ้นมาแทน รายการสั้นลง 1', 'หาไม่พบหรือ ID เกิน → เตือนในบันทึก (Log)'],
+    list_clear: ['ลบทุกค่า เหลือรายการว่าง (ความยาว 0)', 'ตัวแปรรายการยังอยู่ เพิ่มค่าใหม่ได้ด้วย “แทรกค่าลงในรายการ”'],
+    list_each: ['ทำทาง “แต่ละรอบ” ครั้งละหนึ่งค่า เรียงจาก ID 0 จนถึงตัวสุดท้าย', 'ใช้ ◆ “ค่า” และ ◆ “ID” ของรอบนั้นกับโหนดในทาง “แต่ละรอบ”', 'วนครบแล้วจึงไปทาง “เสร็จสิ้น” · ทุกรอบเกิดในทันทีเดียว (ถ้าต่อเล่นโน้ต จะได้คอร์ด)'],
+    list_get: ['เลือกรายการ แล้วใส่ ID (เริ่มจาก 0)', 'ID ที่ไม่มีในรายการ → ไม่ส่งค่าออก (โหนดปลายทางจางลง)', 'ตัวอย่าง: ต่อ ID จากตัวแปรนับ เพื่อเล่นโน้ตในรายการทีละตัว'],
+    list_find: ['ให้ ID ของค่าแรกที่ตรงกับ “ค่า”', 'ไม่พบ → ได้ −1 (ต่อกับ “เปรียบเทียบ” เพื่อตรวจว่าพบไหม)'],
+    list_has: ['ได้ 1 ถ้ามีค่านี้ในรายการ ไม่มีได้ 0', 'ต่อเข้า “เงื่อนไข” ของสองสาขาได้ทันที เช่น ถ้ายังไม่มีโน้ตนี้ ค่อยแทรก'],
+    list_len: ['ให้จำนวนค่าในรายการ', 'ID สุดท้าย = ความยาว − 1 · ใช้ร่วมกับ % เพื่อวนกลับไป ID 0'],
+    list_make: ['พิมพ์ค่าหรือต่อเส้น ◆ เข้าแต่ละช่อง (ช่องแรก = ID 0)', 'กด + เพิ่มค่า / − ลบค่า (สูงสุด 16 ค่า)', 'นำ ◆ รายการ ไปใช้กับโหนดรายการอื่น หรือ “ตั้งค่าตัวแปรโหนดกราฟ” เพื่อเก็บลงตัวแปรรายการ'],
+    signal: ['ตั้งชื่อสัญญาณ เช่น “เล่นโน้ต”', 'กด + สร้างพารามิเตอร์ส่ง เพื่อแนบค่าไปด้วย (สูงสุด 8 ค่า ส่งรายการได้)', 'ทุกโหนด “เมื่อได้รับสัญญาณ” ที่เลือกชื่อเดียวกันจะทำงาน — ไม่ต้องลากเส้นข้ามกราฟ'],
+    ev_signal: ['เลือกชื่อสัญญาณที่ตั้งไว้ในโหนด “ส่งสัญญาณ”', 'กด + เพิ่มพารามิเตอร์รับ ให้จำนวนเท่ากับฝั่งส่ง แล้วใช้ ◆ พารามิเตอร์ 1, 2, …', 'ช่วยแยกกราฟเป็นส่วน ๆ เหมือนเรียกฟังก์ชัน'],
   };
   Object.entries(HELP).forEach(([k, v]) => { if (DEFS[k]) DEFS[k].help = v; });
 
@@ -1249,4 +1452,5 @@
   window.SN_FAMS = FAMS;
   window.SN_DEFS = DEFS;
   window.SN_fmtV = fmtV;
+  window.SN_nice = nice;
 })();

@@ -280,6 +280,8 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .var .vval { display: flex; align-items: center; }
 .var .vval .num { width: 58px; }
 .var .vval .tg { justify-self: auto; }
+.var .vval .vlist { width: 118px; height: 22px; font: 10.5px var(--mono); }
+.var .vcnt { font: 9.5px var(--mono); color: var(--dim); }
 .var .vu { font: 9.5px var(--mono); color: var(--dim); min-width: 0; }
 .var .vgear { width: 18px; height: 18px; border: 0; background: transparent; color: var(--dim); cursor: pointer; border-radius: 4px; font-size: 12px; padding: 0; }
 .var .vgear:hover, .var.open .vgear { color: var(--c); background: #2a1a24; }

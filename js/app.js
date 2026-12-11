@@ -5,7 +5,8 @@
 (() => {
   'use strict';
 
-  const DEFS = window.SN_DEFS, CATS = window.SN_CATS, FAMS = window.SN_FAMS, PRESETS = window.SN_PRESETS, INTRO = window.SN_INTRO, fmtV = window.SN_fmtV;
+  const DEFS = window.SN_DEFS, CATS = window.SN_CATS, FAMS = window.SN_FAMS, PRESETS = window.SN_PRESETS, INTRO = window.SN_INTRO, fmtV = window.SN_fmtV, nice = window.SN_nice;
+  const fmtAny = (v) => (Array.isArray(v) ? nice(v) : fmtV(v));
   const $ = (s, r = document) => r.querySelector(s);
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -31,26 +32,55 @@
   const state = { nodes: new Map(), conns: [], vars: [], view: { x: 60, y: 60, k: 1 }, sel: new Set(), preset: null, uid: 1, flow: true };
   const uid = (p) => p + (state.uid++).toString(36);
   const bumpUid = (id) => { const m = /^[nc]([0-9a-z]+)$/.exec(id); if (m) state.uid = Math.max(state.uid, parseInt(m[1], 36) + 1); };
-  const env = { master, toast, vars: () => state.vars, locals: new Map(), setVar, addVar, fire, later, log: (...a) => log(...a), pulling: false };
+  const env = { master, toast, vars: () => state.vars, locals: new Map(), setVar, addVar, listOf, listEdit, signal, fire, later, log: (...a) => log(...a), pulling: false };
   let varsDirty = false;
 
-  // ตัวแปรกราฟมีชนิด: ตัวเลข / จำนวนเต็ม / จริง-เท็จ
+  // ตัวแปรกราฟมีชนิด: ตัวเลข / จำนวนเต็ม / จริง-เท็จ / รายการ
   function coerceVar(x, v) {
+    if (x.type === 'list') return Array.isArray(v) ? v.map((a) => +a || 0) : [];
+    if (Array.isArray(v)) v = v.length;                 // รายการ → ตัวเลข = จำนวนค่าในรายการ
     if (x.type === 'bool') return v === true || v > 0.5 ? 1 : 0;
     if (x.type === 'int') return Math.round(v);
     return v;
   }
   function setVar(name, v, ev = true) {
     const x = state.vars.find((o) => o.name === name);
-    if (!x || v == null || !isFinite(v)) return null;
+    if (!x || v == null) return null;
+    if (x.type === 'list' ? !Array.isArray(v) : !Array.isArray(v) && !isFinite(v)) return null;
     v = coerceVar(x, v);
     if (x.value !== v) { const old = x.value; x.value = v; varsDirty = true; if (ev) varEvents.push({ name, old, now: v }); }
     return v;
   }
   function addVar(name, by) {
     const x = state.vars.find((o) => o.name === name);
-    return x ? setVar(name, x.value + (+by || 0)) : null;
+    return x && x.type !== 'list' ? setVar(name, x.value + (+by || 0)) : null;
   }
+
+  /* ---------- รายการ (list) ----------
+   * ช่อง “รายการ” รับได้ทั้งชื่อตัวแปรรายการ (เลือกในโหนด) หรือค่ารายการที่ส่งมาตามเส้น ◆
+   * การแก้รายการเป็นแบบคัดลอกแล้วเขียนทับ → ตัวแปรเกิดอีเวนต์ “เปลี่ยนแปลง” และแผงซ้ายอัปเดต
+   */
+  function listRef(ref) {
+    if (Array.isArray(ref)) {
+      const x = state.vars.find((o) => o.value === ref);
+      if (x) return { arr: ref, x };
+      for (const [k, v] of env.locals) if (v === ref) return { arr: ref, local: k };
+      return { arr: ref };
+    }
+    const x = state.vars.find((o) => o.name === ref && o.type === 'list');
+    return x ? { arr: x.value, x } : null;
+  }
+  function listOf(ref) { const r = listRef(ref); return r ? r.arr : null; }
+  function listEdit(ref, fn) {
+    const r = listRef(ref); if (!r) return null;
+    const a = r.arr.slice(), res = fn(a);
+    if (typeof res === 'string') return { res, arr: r.arr, temp: false };   // ทำไม่ได้ → ไม่เปลี่ยนรายการ
+    if (r.x) { const old = r.x.value; r.x.value = a; varsDirty = true; varEvents.push({ name: r.x.name, old, now: a }); }
+    else if (r.local != null) env.locals.set(r.local, a);
+    return { res, arr: a, temp: !r.x && r.local == null };
+  }
+  // ส่งสัญญาณ → โหนด “เมื่อได้รับสัญญาณ” ที่ชื่อตรงกันทำงาน (เข้าคิว ประมวลผลในเฟรมเดียวกัน)
+  function signal(name, vals) { sigEvents.push({ name: String(name), vals }); }
   // ผู้ใช้ปรับค่าตัวแปรเองที่แผงซ้าย → เกิดอีเวนต์ “ตัวแปรเปลี่ยน” ด้วย
   function userSetVar(v, x) {
     const old = v.value; v.value = x;
@@ -77,7 +107,7 @@
     state.nodes.set(n.id, n);
     renderNode(n);
     graphChanged();
-    if (type === 'setlocal') refreshVarNodes();
+    if (type === 'setlocal' || type === 'signal') refreshVarNodes();
     if (def.osc && !opt.batch) resync();
     if (!opt.batch) save('เพิ่มโหนด “' + n.title + '”');
     return n;
@@ -90,7 +120,7 @@
     n.taps.forEach((t) => t.disconnect());
     n.el.remove(); state.nodes.delete(id); state.sel.delete(id);
     if (helpEl._id === id) closeHelp();
-    if (n.type === 'setlocal') refreshVarNodes();
+    if (n.type === 'setlocal' || n.type === 'signal') refreshVarNodes();
     graphChanged();
     if (!batch) { drawWires(); updateSelInfo(); save('ลบโหนด “' + n.title + '”'); }
   }
@@ -152,7 +182,7 @@
       n.el.remove();
     }
     state.nodes.clear(); state.conns = []; state.sel.clear();
-    env.locals.clear(); timers.length = 0; varEvents.length = 0; keyEvents.length = 0;
+    env.locals.clear(); timers.length = 0; varEvents.length = 0; keyEvents.length = 0; sigEvents.length = 0;
     graphChanged(); drawWires(); updateSelInfo();
   }
 
@@ -203,6 +233,9 @@
   }
 
   function paramDef(n, k) { return DEFS[n.type].params.find((d) => d.key === k); }
+  // พารามิเตอร์ที่เพิ่ม/ลบได้ (เช่น ค่าใน “ประกอบรายการ”) แสดงเฉพาะตัวที่อยู่ในจำนวนที่ตั้ง
+  const shownParam = (n, d) => d.item == null || d.item < (+n.params[d.itemsKey || 'count'] || 0);
+  const voutsOf = (n) => { const def = DEFS[n.type], vo = def.vouts || []; return def.vcount ? vo.slice(0, def.vcount(n)) : vo; };
 
   function drive(n, k, v) {
     const d = paramDef(n, k); if (!d) return;
@@ -230,13 +263,14 @@
         const src = state.nodes.get(d.from);
         let v = src && src.vout ? src.vout[d.idx] : 0;
         n.inKeys.add(d.key);
+        const pd = paramDef(n, d.key);
         if (v === null || v === undefined) {
           n.nulls.add(d.key);
-          const pd = paramDef(n, d.key);
           if (pd && !pd.nullable && def.compute) inactive = true;
           continue;                                     // ไม่ส่งค่า → พารามิเตอร์กลับไปใช้ค่าที่ตั้งเอง
         }
-        if (!isFinite(v)) v = 0;
+        if (Array.isArray(v)) { if (!pd || !pd.anyval) v = v.length; }   // รายการเข้าช่องตัวเลข = จำนวนค่า
+        else if (!isFinite(v)) v = 0;
         now.add(d.key); drive(n, d.key, v);
       }
       for (const k of [...n.driven]) if (!now.has(k)) release(n, k);
@@ -270,7 +304,7 @@
   /* ================= เส้นดำเนินการ (exec) =================
    * อีเวนต์ยิง → เดินตามเส้นขาวทีละโหนด → โหนดดึงค่าตัวเลขล่าสุดก่อนทำงาน
    */
-  const varEvents = [], timers = [], keyEvents = [];
+  const varEvents = [], timers = [], keyEvents = [], sigEvents = [];
   let steps = 0, stamp = 0, overflowAt = 0, startPending = false;
 
   function fire(n, out) {
@@ -328,13 +362,22 @@
       all.filter((n) => n.type === 'ev_key' && String(n.params.key).toLowerCase() === k).forEach((n) => { n._ran = nowMs(); fire(n, 0); });
     }
     let guard = 0;
-    while (varEvents.length && guard++ < 200) {
-      const e = varEvents.shift();
-      for (const n of state.nodes.values()) if (n.type === 'ev_var' && (!n.params.name || n.params.name === e.name)) {
-        n.vout = [e.old, e.now]; n._evName = e.name; n._ran = nowMs(); fire(n, 0);
+    while ((varEvents.length || sigEvents.length) && guard++ < 400) {
+      if (varEvents.length) {
+        const e = varEvents.shift();
+        for (const n of state.nodes.values()) if (n.type === 'ev_var' && (!n.params.name || n.params.name === e.name)) {
+          n.vout = [e.old, e.now]; n._evName = e.name; n._ran = nowMs(); fire(n, 0);
+        }
+      } else {
+        const e = sigEvents.shift();
+        for (const n of state.nodes.values()) if (n.type === 'ev_signal' && String(n.params.name) === e.name) {
+          n.vout = n.vout.map((_, i) => (e.vals[i] === undefined ? null : e.vals[i]));
+          n._got = (n._got || 0) + 1; n._ran = nowMs(); fire(n, 0);
+        }
       }
     }
-    varEvents.length = 0;
+    if (guard >= 400) log('อีเวนต์ตัวแปร/สัญญาณเกิดต่อกันมากเกินไปในเฟรมเดียว จึงหยุดไว้ก่อน — ตรวจดูว่าสัญญาณส่งหาตัวเองวนไม่รู้จบหรือไม่', 'error');
+    varEvents.length = 0; sigEvents.length = 0;
   }
 
   /* ================= บันทึก / โหลด / ประวัติ ================= */
@@ -440,7 +483,7 @@
         r.append(L, R); b.appendChild(r);
       }
     }
-    const outs = [...def.outputs.map((l, i) => ['a' + i, l]), ...(def.vouts || []).map((l, i) => ['v' + i, l])];
+    const outs = [...def.outputs.map((l, i) => ['a' + i, l]), ...voutsOf(n).map((l, i) => ['v' + i, l])];
     const rows = Math.max(def.inputs.length, outs.length);
     for (let i = 0; i < rows; i++) {
       const r = el('div', 'row');
@@ -449,7 +492,7 @@
       if (outs[i]) { R.textContent = outs[i][1]; R.className = kindOf(outs[i][0]) === 'v' ? 'vo' : ''; r.appendChild(makePort('out', outs[i][0])); }
       r.append(L, R); b.appendChild(r);
     }
-    def.params.forEach((d) => b.appendChild(paramRow(n, d)));
+    def.params.forEach((d) => { if (shownParam(n, d)) b.appendChild(paramRow(n, d)); });
 
     if (def.view) {
       const W = 192, H = def.viewH || 80, s = Math.min(3, (window.devicePixelRatio || 1) * 1.5);
@@ -495,6 +538,7 @@
 
   function paramRow(n, d) {
     if (d.kind === 'cases') return casesBlock(n, d);
+    if (d.kind === 'counter') return counterBlock(n, d);
     const r = el('div', 'prm' + (d.kind === 'area' ? ' area' : '') + (d.kind === 'button' ? ' btnrow' : ''));
     if (hasPort(d)) r.appendChild(makePort('in', 'p:' + d.key));
     const lab = el('label'); lab.textContent = d.label; lab.title = d.label; r.appendChild(lab);
@@ -581,18 +625,22 @@
       });
       n.ctl[d.key] = paint;
       r.appendChild(sel);
-    } else if (d.kind === 'select' || d.kind === 'varselect' || d.kind === 'localselect') {
+    } else if (d.kind === 'select' || d.kind === 'varselect' || d.kind === 'localselect' || d.kind === 'listsel' || d.kind === 'sigselect') {
       const sel = el('select', 'dd wide');
       const dyn = d.kind !== 'select';
+      const namesOf = (type) => [...new Set([...state.nodes.values()].filter((o) => o.type === type).map((o) => String(o.params.name)))].map((s) => [s, s]);
       const fill = () => {
         let opts = d.kind === 'varselect' ? state.vars.map((x) => [x.name, x.name])
-          : d.kind === 'localselect' ? [...new Set([...state.nodes.values()].filter((o) => o.type === 'setlocal').map((o) => o.params.name))].map((s) => [s, s])
+          : d.kind === 'listsel' ? state.vars.filter((x) => x.type === 'list').map((x) => [x.name, x.name])
+          : d.kind === 'localselect' ? namesOf('setlocal')
+          : d.kind === 'sigselect' ? namesOf('signal')
           : d.options;
         if (d.any) opts = [['', '— ทุกตัวแปร —'], ...opts];
         sel.innerHTML = '';
         if (dyn && !opts.some(([o]) => o === n.params[d.key])) {
           const o = el('option'); o.value = n.params[d.key];
-          o.textContent = n.params[d.key] ? n.params[d.key] + ' (ยังไม่มี)' : '— เลือกตัวแปร —'; sel.appendChild(o);
+          const none = d.kind === 'listsel' ? '— เลือกตัวแปรรายการ / ต่อเส้น ◆ —' : d.kind === 'sigselect' ? '— เลือกสัญญาณ —' : '— เลือกตัวแปร —';
+          o.textContent = n.params[d.key] ? n.params[d.key] + ' (ยังไม่มี)' : none; sel.appendChild(o);
         }
         opts.forEach(([val, txt]) => { const o = el('option'); o.value = val; o.textContent = txt; sel.appendChild(o); });
         sel.value = n.params[d.key];
@@ -642,6 +690,28 @@
     return box;
   }
 
+  // ปุ่ม + / − สำหรับพารามิเตอร์ที่เพิ่มได้ (ประกอบรายการ, ส่งสัญญาณ, เมื่อได้รับสัญญาณ)
+  function counterBlock(n, d) {
+    const ctl = el('div', 'casectl');
+    const add = el('button', 'cbtn', d.add || '+ เพิ่ม'), rm = el('button', 'cbtn', d.rm || '− ลบ');
+    const cnt = () => +n.params[d.key] || 0;
+    const setCount = (c) => { n.params[d.key] = c; n.pe[d.key] = c; rebuildNode(n); };
+    add.addEventListener('click', () => {
+      if (cnt() >= d.max) { toast(`เพิ่มได้สูงสุด ${d.max} ช่อง`); return; }
+      setCount(cnt() + 1); save(d.add ? d.add.replace(/^\+\s*/, '') : 'เพิ่มพารามิเตอร์');
+    });
+    rm.addEventListener('click', () => {
+      const c = cnt() - 1; if (c < (d.min || 0)) return;
+      const pk = d.prefix ? d.prefix + c : null;
+      state.conns.filter((x) => (pk && x.to === n.id && x.tp === 'p:' + pk) || (d.vouts && x.from === n.id && x.fp === 'v' + c)).forEach((x) => removeConn(x.id, true));
+      if (pk && n.driven.has(pk)) release(n, pk);
+      setCount(c); save(d.rm ? d.rm.replace(/^−\s*/, '') : 'ลบพารามิเตอร์');
+    });
+    add.disabled = cnt() >= d.max; rm.disabled = cnt() <= (d.min || 0);
+    ctl.append(add, rm);
+    return ctl;
+  }
+
   /* ================= โหลดไฟล์เสียงเข้าโหนด ================= */
   async function loadAudioFile(n, f, quiet) {
     if (f.size > 200e6) { toast('ไฟล์ใหญ่เกินไป (เกิน 200 MB)'); return; }
@@ -672,8 +742,8 @@
     }
     def.inputs.forEach((l) => P.push(['a', 'เข้า', 'เสียง: ' + l]));
     def.outputs.forEach((l) => P.push(['a', 'ออก', 'เสียง: ' + l]));
-    def.params.filter(hasPort).forEach((d) => P.push(['v', 'เข้า', d.label]));
-    (def.vouts || []).forEach((l) => P.push(['v', 'ออก', l]));
+    def.params.filter((d) => hasPort(d) && shownParam(n, d)).forEach((d) => P.push(['v', 'เข้า', d.label]));
+    voutsOf(n).forEach((l) => P.push(['v', 'ออก', l]));
     const SYM = { x: '▶', a: '●', v: '◆' };
     const steps = def.help || [cat.use];
     helpEl.innerHTML = `
@@ -866,7 +936,7 @@
         const n = state.nodes.get(c.from); if (!n) continue;
         const val = n.vout[portNum(c.fp)], off = val == null;
         const g = wireEls.get(c.id); if (g) g.classList.toggle('idle', off);
-        const txt = off ? '—' : fmtV(val), w = txt.length * 6.2 + 10, col = off ? '#55555f' : CATS[DEFS[n.type].cat].color;
+        const txt = off ? '—' : Array.isArray(val) ? `[${val.length} ค่า]` : fmtV(val), w = txt.length * 6.2 + 10, col = off ? '#55555f' : CATS[DEFS[n.type].cat].color;
         s += `<g transform="translate(${c._mid.x},${c._mid.y})"><rect x="${-w / 2}" y="-8" width="${w}" height="16" rx="8" fill="#141417" stroke="${col}" stroke-opacity=".6"/><text text-anchor="middle" y="3.5" fill="${col}">${txt}</text></g>`;
       }
       wl.innerHTML = s;
@@ -1630,6 +1700,7 @@
     if (d.kind === 'toggle') s = (d.labels || ['เปิด', 'ปิด'])[v ? 0 : 1];
     else if (d.kind === 'select') s = ((d.options || []).find(([k]) => String(k) === String(v)) || [0, v])[1];
     else if (typeof v === 'number') s = fmtV(v);
+    else if (Array.isArray(v)) s = nice(v);
     else s = String(v ?? '');
     return n.driven.has(d.key) ? s + ' ◆' : s;
   }
@@ -1644,11 +1715,11 @@
     const notes = [...state.nodes.values()].filter((n) => n.type === 'note').map((n) => n.params.text).filter(Boolean);
     const rows = nodes.map((n) => {
       const def = DEFS[n.type], cat = CATS[def.cat];
-      const ps = def.params.filter((d) => d.label && !['button', 'cases', 'area'].includes(d.kind)).map((d) => `<span>${esc(d.label)} = <b>${esc(paramText(n, d))}</b></span>`);
+      const ps = def.params.filter((d) => d.label && shownParam(n, d) && !['button', 'cases', 'area', 'counter'].includes(d.kind)).map((d) => `<span>${esc(d.label)} = <b>${esc(paramText(n, d))}</b></span>`);
       if (def.cases) ps.push(`<span>สาขา = <b>${esc((n.params.cases || []).join(', '))}</b></span>`);
       return `<tr><td><i style="background:${cat.color}"></i>${esc(n.title)}</td><td>${esc(cat.name)}</td><td class="ps">${ps.join(' ') || '—'}</td></tr>`;
     }).join('');
-    const vrows = state.vars.map((v) => `<tr><td>${esc(v.name)}</td><td><b>${esc(fmtV(+v.value))}</b> ${esc(v.unit || '')}</td><td>${esc(v.desc || '')}</td></tr>`).join('');
+    const vrows = state.vars.map((v) => `<tr><td>${esc(v.name)}</td><td><b>${esc(v.type === 'list' ? nice(v.value) : fmtV(+v.value))}</b> ${esc(v.unit || '')}</td><td>${esc(v.desc || '')}</td></tr>`).join('');
     const lrows = logs.slice(-80).map((e) => `<tr class="${e.level}"><td>${tstr(e.t)}</td><td>${LV[e.level]}</td><td>${esc(e.title || '')}</td><td>${esc(e.msg)}${e.count > 1 ? ` <small>×${e.count}</small>` : ''}</td></tr>`).join('');
     const lines = (k) => Array.from({ length: k }, () => '<div class="ln"></div>').join('');
     const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>รายงานการทดลอง — ${esc(curTitle())}</title>
@@ -1812,11 +1883,14 @@ window.addEventListener('load', function () {
    * ใช้ร่วมกันทั้งกราฟ ปรับมือได้ที่แผงซ้าย บันทึกลงไฟล์
    * โหมดตั้งค่า ⚙: ชนิด (ตัวเลข / จำนวนเต็ม / จริง-เท็จ), ช่วง, ขั้น, หน่วย, คำอธิบาย
    */
-  const VAR_TYPES = [['num', 'ตัวเลข'], ['int', 'จำนวนเต็ม'], ['bool', 'จริง / เท็จ']];
+  const VAR_TYPES = [['num', 'ตัวเลข'], ['int', 'จำนวนเต็ม'], ['bool', 'จริง / เท็จ'], ['list', 'รายการ']];
   function normVar(v) {
-    return { name: v.name, value: +v.value || 0, min: v.min ?? 0, max: v.max ?? 10, type: v.type || 'num', step: v.step ?? 0, unit: v.unit || '', desc: v.desc || '' };
+    const type = v.type || 'num';
+    const value = type === 'list' ? (Array.isArray(v.value) ? v.value.map((a) => +a || 0) : []) : +v.value || 0;
+    return { name: v.name, value, min: v.min ?? 0, max: v.max ?? 10, type, step: v.step ?? 0, unit: v.unit || '', desc: v.desc || '' };
   }
   const VAR_NODES = ['getvar', 'setvar', 'addvar', 'ev_var'];
+  const parseList = (s) => String(s).split(/[,\s]+/).filter(Boolean).map(Number).filter((x) => isFinite(x));
   const varUI = new Map();
   function renderVars() {
     const box = $('#vars'); box.innerHTML = ''; varUI.clear();
@@ -1848,6 +1922,17 @@ window.addEventListener('load', function () {
         upd = () => { t.classList.toggle('on', !!v.value); t.lastChild.textContent = v.value ? 'จริง' : 'เท็จ'; };
         t.addEventListener('click', () => { userSetVar(v, v.value ? 0 : 1); upd(); save(); });
         vval.appendChild(t);
+      } else if (v.type === 'list') {
+        // รายการ: พิมพ์ค่าคั่นด้วยจุลภาค เช่น 261.63, 329.63, 392
+        const tx = el('input', 'txt vv vlist'); tx.type = 'text'; tx.spellcheck = false; tx.placeholder = 'เช่น 220, 330, 440';
+        tx.title = 'ค่าในรายการ คั่นด้วยจุลภาค — ID เริ่มจาก 0';
+        const cnt = el('span', 'vcnt');
+        upd = () => {
+          if (document.activeElement !== tx) tx.value = v.value.map((a) => +(+a).toFixed(4)).join(', ');
+          cnt.textContent = v.value.length ? `${v.value.length} ค่า · ID 0–${v.value.length - 1}` : 'รายการว่าง';
+        };
+        tx.addEventListener('change', () => { userSetVar(v, parseList(tx.value)); tx.blur(); upd(); save('แก้ค่าในรายการ'); });
+        vval.appendChild(tx); vr2.appendChild(cnt);
       } else {
         const num = el('input', 'num vv'); num.type = 'number'; num.step = v.step || 'any';
         const rg = el('input', 'rng'); rg.type = 'range'; rg.min = 0; rg.max = 1000; rg.step = 'any';
@@ -1864,7 +1949,10 @@ window.addEventListener('load', function () {
         const nm = vn.value.trim();
         if (!nm || state.vars.some((o, j) => j !== idx && o.name === nm)) { toast('ชื่อตัวแปรว่างหรือซ้ำ'); vn.value = v.name; return; }
         const old = v.name; v.name = nm;
-        for (const n of state.nodes.values()) if (VAR_NODES.includes(n.type) && n.params.name === old) setParam(n, 'name', nm, false);
+        for (const n of state.nodes.values()) {
+          if (VAR_NODES.includes(n.type) && n.params.name === old) setParam(n, 'name', nm, false);
+          if (DEFS[n.type].params.some((d) => d.kind === 'listsel') && n.params.list === old) setParam(n, 'list', nm, false);
+        }
         graphChanged(); refreshVarNodes(); save('เปลี่ยนชื่อตัวแปร');
       });
       q('.vgear').addEventListener('click', () => { v._open = !v._open; r.classList.toggle('open', v._open); });
@@ -1900,7 +1988,7 @@ window.addEventListener('load', function () {
     }
     box.querySelectorAll('.loc').forEach((row, i) => {
       const nm = names[i], has = env.locals.has(nm);
-      row.querySelector('.lv').textContent = has ? fmtV(env.locals.get(nm)) : 'ยังไม่ถูกตั้งค่า';
+      row.querySelector('.lv').textContent = has ? fmtAny(env.locals.get(nm)) : 'ยังไม่ถูกตั้งค่า';
       row.classList.toggle('unset', !has);
     });
   }
