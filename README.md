@@ -10,8 +10,7 @@
    หรือติดตั้งส่วนขยาย **Live Server** แล้วคลิกขวา `index.html` → Open with Live Server
 
 ## วิธีเปิด
-ดับเบิลคลิก `index.html` (Chrome / Edge) ได้เลย ไม่ต้องติดตั้งอะไร
-> ถ้าจะใช้ไมโครโฟน ให้เปิดผ่านเซิร์ฟเวอร์ในเครื่อง: `python -m http.server 5173` แล้วเข้า http://localhost:5173
+คลิก > http://localhost:5173](https://namzaza.github.io/soundnode/
 
 ## สีของโหนด
 ### ลอจิกกราฟ (มีเส้นดำเนินการสีขาว ▶)
