@@ -10,7 +10,7 @@
    หรือติดตั้งส่วนขยาย **Live Server** แล้วคลิกขวา `index.html` → Open with Live Server
 
 ## วิธีเปิด
-คลิก > http://localhost:5173](https://namzaza.github.io/soundnode/
+คลิก > https://namzaza.github.io/soundnode/
 
 ## สีของโหนด
 ### ลอจิกกราฟ (มีเส้นดำเนินการสีขาว ▶)
