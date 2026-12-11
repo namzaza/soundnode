@@ -62,6 +62,7 @@
 
   const fmtV = (v) => {
     if (Array.isArray(v)) return nice(v);
+    if (typeof v === 'string') { if (v.trim() === '' || !isFinite(v)) return v.length > 22 ? v.slice(0, 21) + '…' : v; v = +v; }
     if (v == null || !isFinite(v)) return '—';
     const a = Math.abs(v);
     return a >= 1000 ? v.toFixed(1) : a >= 10 ? v.toFixed(2) : v.toFixed(3);
@@ -228,6 +229,13 @@
     ['audio/Skyward Citadel.mp3', 'Skyward Citadel'],
     ['audio/Moored in Dreams.mp3', 'Moored in Dreams'],
     ['audio/Duckle Em Down.mp3', 'Duckle Em Down'],
+    // เสียงประกาศสถานีรถไฟฟ้า (สังเคราะห์ด้วยเสียงอ่านของ Windows: ไทย + อังกฤษ)
+    ['audio/station/01-siam.wav', 'ประกาศ: สถานีต่อไป สยาม'],
+    ['audio/station/02-chidlom.wav', 'ประกาศ: สถานีต่อไป ชิดลม'],
+    ['audio/station/03-phloenchit.wav', 'ประกาศ: สถานีต่อไป เพลินจิต'],
+    ['audio/station/04-nana.wav', 'ประกาศ: สถานีต่อไป นานา'],
+    ['audio/station/05-asok.wav', 'ประกาศ: สถานีต่อไป อโศก'],
+    ['audio/station/terminal.wav', 'ประกาศ: สถานีปลายทาง'],
   ];
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const fmtT = (s) => { s = Math.max(0, s || 0); const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
@@ -348,6 +356,7 @@
    * ===================================================================== */
   function nice(v) {
     if (Array.isArray(v)) return '[' + v.slice(0, 10).map(nice).join(', ') + (v.length > 10 ? `, … (${v.length} ค่า)` : '') + ']';
+    if (typeof v === 'string' && (v.trim() === '' || !isFinite(v))) return v.trim() === '' ? '“”' : v;   // ข้อความ เช่น ชื่อไฟล์
     return v == null || !isFinite(v) ? '—' : Number.isInteger(+v) ? String(+v) : fmtV(+v);
   }
   const notYet = '<span class="na">ยังไม่ทำงาน</span>';
@@ -513,7 +522,7 @@
       { key: 'name', label: 'ชื่อ', kind: 'text', def: 'x' },
       { key: 'value', label: 'ค่าใหม่', kind: 'num', def: 0, port: true, anyval: true },
     ],
-    run(n, env) { n._last = Array.isArray(n.pe.value) ? n.pe.value.slice() : +n.pe.value; env.locals.set(n.pe.name, n._last); return 0; },
+    run(n, env) { const v = n.pe.value; n._last = Array.isArray(v) ? v.slice() : typeof v === 'string' && (v.trim() === '' || !isFinite(v)) ? v : +v; env.locals.set(n.pe.name, n._last); return 0; },
     readout(n) { return n._last == null ? notYet : `<b>${esc(n.pe.name)}</b> ← ${nice(n._last)}`; },
   };
 
@@ -844,7 +853,12 @@
    * ===================================================================== */
   const LIST = { key: 'list', label: 'รายการ', kind: 'listsel', def: '', port: true, anyval: true };
   const ID = (v) => Math.round(+v || 0);
-  const findIdx = (a, v) => a.findIndex((x) => Math.abs(x - v) < 1e-9);
+  // ค่าในรายการเป็นได้ทั้งตัวเลขและข้อความ (เช่น ชื่อไฟล์เสียง): ข้อความที่เป็นตัวเลข → ตัวเลข
+  const isNumText = (v) => typeof v === 'string' && v.trim() !== '' && isFinite(v);
+  const val = (v) => (typeof v === 'number' ? v : isNumText(v) ? +v : Array.isArray(v) ? v.length : v == null ? 0 : typeof v === 'boolean' ? +v : String(v));
+  const same = (a, b) => { a = val(a); b = val(b); return typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-9 : String(a) === String(b); };
+  const findIdx = (a, v) => a.findIndex((x) => same(x, v));
+  const VALUE = (label = 'ค่า') => ({ key: 'value', label, kind: 'anyval', def: 0, port: true, anyval: true });
   const outOf = (i, a) => (a.length ? `ID ${i} อยู่นอกรายการ (มี ID 0–${a.length - 1})` : `รายการว่าง ไม่มี ID ${i}`);
   const lname = (n) => (Array.isArray(n.pe.list) ? 'รายการ' : n.pe.list || 'รายการ');
   // fn คืนข้อความ = ทำไม่ได้ (แจ้งใน Log), ไม่คืนค่า = สำเร็จ
@@ -865,9 +879,9 @@
     title: 'แทรกค่าลงในรายการ', cat: 'action',
     desc: 'แทรกค่าใหม่ที่ตำแหน่ง ID (ค่าเดิมเลื่อนไปทีละช่อง) · ID −1 = ต่อท้าย',
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
-    params: [LIST, { key: 'index', label: 'ID แทรก', kind: 'num', def: -1, port: true }, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
+    params: [LIST, { key: 'index', label: 'ID แทรก', kind: 'num', def: -1, port: true }, VALUE()],
     run(n, env) {
-      const v = +n.pe.value; let at = 0;
+      const v = val(n.pe.value); let at = 0;
       return listDo(n, env, (a) => { at = ID(n.pe.index); if (at < 0 || at > a.length) at = a.length; a.splice(at, 0, v); }, () => `<b>${esc(lname(n))}[${at}]</b> ← ${nice(v)}`);
     },
     readout: listRO,
@@ -877,9 +891,9 @@
     title: 'ตั้งค่าให้กับรายการ', cat: 'action',
     desc: 'เขียนทับค่าที่ตำแหน่ง ID ที่มีอยู่แล้ว',
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
-    params: [LIST, { key: 'index', label: 'ID ตั้งค่า', kind: 'num', def: 0, port: true }, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
+    params: [LIST, { key: 'index', label: 'ID ตั้งค่า', kind: 'num', def: 0, port: true }, VALUE()],
     run(n, env) {
-      const v = +n.pe.value, i = ID(n.pe.index);
+      const v = val(n.pe.value), i = ID(n.pe.index);
       return listDo(n, env, (a) => { if (i < 0 || i >= a.length) return outOf(i, a); a[i] = v; }, () => `<b>${esc(lname(n))}[${i}]</b> = ${nice(v)}`);
     },
     readout: listRO,
@@ -893,12 +907,12 @@
       LIST,
       { key: 'mode', label: 'ลบตาม', kind: 'select', def: 'id', options: [['id', 'ID'], ['value', 'ค่า (ตัวแรกที่พบ)']] },
       { key: 'index', label: 'ID', kind: 'num', def: 0, port: true },
-      { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true },
+      VALUE(),
     ],
     run(n, env) {
       let i = 0, v = 0;
       return listDo(n, env, (a) => {
-        if (n.pe.mode === 'value') { i = findIdx(a, +n.pe.value); if (i < 0) return `ไม่พบค่า ${nice(+n.pe.value)} ในรายการ`; }
+        if (n.pe.mode === 'value') { i = findIdx(a, n.pe.value); if (i < 0) return `ไม่พบค่า ${nice(val(n.pe.value))} ในรายการ`; }
         else { i = ID(n.pe.index); if (i < 0 || i >= a.length) return outOf(i, a); }
         v = a.splice(i, 1)[0];
       }, () => `ลบ <b>ID ${i}</b> (ค่า ${nice(v)})`);
@@ -946,19 +960,28 @@
 
   DEFS.list_find = {
     title: 'ค้นหาและส่งคืนรายการ ID', cat: 'query',
-    desc: 'หาว่าค่านี้อยู่ที่ ID ไหน (ตัวแรกที่พบ) ไม่พบ = −1',
-    inputs: [], outputs: [], vouts: ['ID'],
-    params: [LIST, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
-    compute(n, t, env) { const a = env.listOf(n.pe.list); return [a ? findIdx(a, +n.pe.value) : null]; },
-    readout(n) { return n.vout[0] == null ? '<span class="na">ยังไม่ได้เลือกรายการ</span>' : n.vout[0] < 0 ? `ไม่พบ ${nice(n.pe.value)} → <b>−1</b>` : `${nice(n.pe.value)} อยู่ที่ <b>ID ${n.vout[0]}</b>`; },
+    desc: 'หาทุก ID ที่มีค่านี้ ส่งคืนเป็นรายการ ID (ไม่พบ = รายการว่าง) พร้อม ID แรกที่พบ (ไม่พบ = −1)',
+    inputs: [], outputs: [], vouts: ['รายการ ID', 'ID แรก'],
+    params: [LIST, VALUE()],
+    compute(n, t, env) {
+      const a = env.listOf(n.pe.list); if (!a) return [null, null];
+      const ids = []; a.forEach((x, i) => { if (same(x, n.pe.value)) ids.push(i); });
+      if (n._ids && n._ids.length === ids.length && n._ids.every((x, i) => x === ids[i])) return [n._ids, ids.length ? ids[0] : -1];   // ผลเดิม → รายการเดิม
+      n._ids = ids;
+      return [ids, ids.length ? ids[0] : -1];
+    },
+    readout(n) {
+      const ids = n.vout[0];
+      return ids == null ? '<span class="na">ยังไม่ได้เลือกรายการ</span>' : !ids.length ? `ไม่พบ ${esc(nice(n.pe.value))} → <b>[ ]</b> · ID แรก −1` : `พบที่ <b>ID ${nice(ids)}</b> · ID แรก ${ids[0]}`;
+    },
   };
 
   DEFS.list_has = {
     title: 'รายการนี้มีค่าหรือไม่', cat: 'query',
     desc: 'ตรวจว่ามีค่านี้ในรายการไหม ได้ 1 (มี) หรือ 0 (ไม่มี)',
     inputs: [], outputs: [], vouts: ['มีค่า'],
-    params: [LIST, { key: 'value', label: 'ค่า', kind: 'num', def: 0, port: true }],
-    compute(n, t, env) { const a = env.listOf(n.pe.list); return [a ? (findIdx(a, +n.pe.value) >= 0 ? 1 : 0) : null]; },
+    params: [LIST, VALUE()],
+    compute(n, t, env) { const a = env.listOf(n.pe.list); return [a ? (findIdx(a, n.pe.value) >= 0 ? 1 : 0) : null]; },
     readout(n) { return n.vout[0] == null ? '<span class="na">ยังไม่ได้เลือกรายการ</span>' : n.vout[0] ? `<b class="yes">มี</b> ${nice(n.pe.value)}` : `<b class="no">ไม่มี</b> ${nice(n.pe.value)}`; },
   };
 
@@ -976,17 +999,71 @@
     desc: 'รวมหลายค่าเป็นรายการเดียว เพิ่ม/ลบช่องค่าได้',
     inputs: [], outputs: [], vouts: ['รายการ'],
     params: [
-      ...itemParams('i', 16, (i) => `ID ${i}`),
+      ...itemParams('i', 16, (i) => `ID ${i}`, { kind: 'anyval', anyval: true }),
       { key: 'count', label: '', kind: 'counter', def: 3, min: 0, max: 16, prefix: 'i', add: '+ เพิ่มค่า', rm: '− ลบค่า' },
     ],
     compute(n) {
       const c = +n.pe.count || 0, a = [];
-      for (let i = 0; i < c; i++) a.push(+n.pe['i' + i] || 0);
+      for (let i = 0; i < c; i++) a.push(val(n.pe['i' + i]));
       if (n._arr && n._arr.length === a.length && n._arr.every((x, i) => x === a[i])) return [n._arr];   // ค่าเดิม → ส่งรายการเดิม
       n._arr = a;
       return [a];
     },
     readout(n) { return nice(n.vout[0] || []); },
+  };
+
+  /* ---------------- เล่นไฟล์เสียงหนึ่งครั้ง (รับชื่อไฟล์จากรายการได้) ---------------- */
+  DEFS.playfile = {
+    title: 'เล่นไฟล์เสียง', cat: 'action',
+    desc: 'เล่นไฟล์เสียงหนึ่งครั้งเมื่อเส้นขาวมาถึง ชื่อไฟล์ต่อมาจากรายการได้ เล่นจบแล้วไปทาง “เมื่อเล่นจบ”',
+    inputs: [], outputs: ['เสียงออก'], exec: { in: true, outs: ['ทำต่อทันที', 'เมื่อเล่นจบ'] },
+    params: [
+      { key: 'file', label: 'ไฟล์', kind: 'file', def: '', port: true, anyval: true },
+      { key: 'amp', label: 'ความดัง', kind: 'range', min: 0, max: 1.5, step: 0.01, def: 1, port: true },
+      { key: 'cut', label: 'หยุดเสียงเดิมก่อน', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่ (เล่นซ้อน)'] },
+    ],
+    create(ctx, p) {
+      const out = ctx.createGain(); out.gain.value = p.amp;
+      let cur = null, dead = false;
+      const stop = () => { if (!cur) return; const s = cur; cur = null; s.onended = null; try { s.stop(); } catch (e) {} s.disconnect(); };
+      return {
+        inputs: [], outputs: [out],
+        // โหลดล่วงหน้าเมื่อชื่อไฟล์เปลี่ยน (เช่น สถานีถัดไป) → ตอนเล่นจริงไม่ต้องรอ
+        set(k, v) { if (k === 'amp') ramp(out.gain, v, ctx); else if (k === 'file' && v) AudioStore.get(ctx, String(v)); },
+        play(name, done) {
+          AudioStore.get(ctx, name).then((buf) => {
+            if (dead) return;
+            if (!buf) { done(null); return; }
+            if (p.cut) stop();
+            const s = ctx.createBufferSource(); s.buffer = buf; s.connect(out); s.start();
+            s.onended = () => { s.disconnect(); if (cur === s) cur = null; };
+            cur = s; done(buf.duration, s);
+          });
+        },
+        isCur: (s) => cur === s,
+        playing: () => !!cur,
+        stop,
+        dispose() { dead = true; stop(); out.disconnect(); },
+      };
+    },
+    run(n, env) {
+      const name = String(n.pe.file == null ? '' : n.pe.file).trim();
+      if (!name || name === '0') { n._st = 'ยังไม่ได้เลือกไฟล์'; env.log(`${n.title}: ยังไม่ได้เลือกไฟล์เสียง`, 'warn', n); return 0; }
+      n._name = name; n._st = 'กำลังโหลด…';
+      n.audio.play(name, (dur, src) => {
+        if (dur == null) { n._st = 'ไม่พบไฟล์'; env.log(`${n.title}: ไม่พบไฟล์ ${name} (ต้องเปิดผ่าน localhost)`, 'warn', n); return; }
+        n._st = null; n._dur = dur; n._plays = (n._plays || 0) + 1;
+        // เล่นจบ → ทาง “เมื่อเล่นจบ” (ถ้าถูกเสียงใหม่ตัดกลางคัน จะไม่ไปทางนี้)
+        env.later(dur, n, 1, () => !n.params.cut || n.audio.isCur(src) || !n.audio.playing());
+      });
+      return 0;
+    },
+    readout(n) {
+      if (n._st) return `<span class="na">${esc(n._st)}</span>`;
+      if (!n._name) return notYet;
+      const f = n._name.split('/').pop();
+      return `${n.audio.playing() ? '▶' : '■'} <b>${esc(f)}</b> · ${n._dur.toFixed(1)} s`;
+    },
   };
 
   /* ---------------- สัญญาณ (ส่ง ↔ รับตามชื่อ) ---------------- */
@@ -1001,7 +1078,7 @@
     ],
     run(n, env) {
       const vals = [];
-      for (let i = 0; i < (+n.pe.count || 0); i++) { const v = n.pe['p' + i]; vals.push(Array.isArray(v) ? v.slice() : +v); }
+      for (let i = 0; i < (+n.pe.count || 0); i++) { const v = n.pe['p' + i]; vals.push(Array.isArray(v) ? v.slice() : val(v)); }
       env.signal(n.pe.name, vals);
       n._last = vals; n._sent = (n._sent || 0) + 1;
       return 0;
@@ -1439,7 +1516,8 @@
     list_clear: ['ลบทุกค่า เหลือรายการว่าง (ความยาว 0)', 'ตัวแปรรายการยังอยู่ เพิ่มค่าใหม่ได้ด้วย “แทรกค่าลงในรายการ”'],
     list_each: ['ทำทาง “แต่ละรอบ” ครั้งละหนึ่งค่า เรียงจาก ID 0 จนถึงตัวสุดท้าย', 'ใช้ ◆ “ค่า” และ ◆ “ID” ของรอบนั้นกับโหนดในทาง “แต่ละรอบ”', 'วนครบแล้วจึงไปทาง “เสร็จสิ้น” · ทุกรอบเกิดในทันทีเดียว (ถ้าต่อเล่นโน้ต จะได้คอร์ด)'],
     list_get: ['เลือกรายการ แล้วใส่ ID (เริ่มจาก 0)', 'ID ที่ไม่มีในรายการ → ไม่ส่งค่าออก (โหนดปลายทางจางลง)', 'ตัวอย่าง: ต่อ ID จากตัวแปรนับ เพื่อเล่นโน้ตในรายการทีละตัว'],
-    list_find: ['ให้ ID ของค่าแรกที่ตรงกับ “ค่า”', 'ไม่พบ → ได้ −1 (ต่อกับ “เปรียบเทียบ” เพื่อตรวจว่าพบไหม)'],
+    list_find: ['◆ รายการ ID = ทุก ID ที่มีค่านี้ (เป็นชนิดรายการ) ไม่พบ = รายการว่าง [ ]', 'ต่อ ◆ รายการ ID เข้า “รับค่าที่สอดคล้องกับรายการ” แล้วใส่ ID 0 → ได้ ID แรกที่พบ', 'หรือใช้ ◆ ID แรก ได้ทันที (ไม่พบ = −1)', '“ค่า” เป็นตัวเลขหรือข้อความก็ได้ เช่น ชื่อสถานี'],
+    playfile: ['เลือกไฟล์ในโหนด หรือต่อเส้น ◆ ชื่อไฟล์จาก “รับค่าที่สอดคล้องกับรายการ” (รายการชื่อไฟล์เสียง)', 'เส้นขาวมาถึง → เล่นหนึ่งครั้ง · ทาง “ทำต่อทันที” ไปต่อเลย · ทาง “เมื่อเล่นจบ” ไปต่อเมื่อเสียงจบ', 'ต่อ ● เสียงออก ไปยังลำโพง (ผ่าน Σ ได้)', 'ไฟล์ใน audio/ ต้องเปิดผ่าน localhost'],
     list_has: ['ได้ 1 ถ้ามีค่านี้ในรายการ ไม่มีได้ 0', 'ต่อเข้า “เงื่อนไข” ของสองสาขาได้ทันที เช่น ถ้ายังไม่มีโน้ตนี้ ค่อยแทรก'],
     list_len: ['ให้จำนวนค่าในรายการ', 'ID สุดท้าย = ความยาว − 1 · ใช้ร่วมกับ % เพื่อวนกลับไป ID 0'],
     list_make: ['พิมพ์ค่าหรือต่อเส้น ◆ เข้าแต่ละช่อง (ช่องแรก = ID 0)', 'กด + เพิ่มค่า / − ลบค่า (สูงสุด 16 ค่า)', 'นำ ◆ รายการ ไปใช้กับโหนดรายการอื่น หรือ “ตั้งค่าตัวแปรโหนดกราฟ” เพื่อเก็บลงตัวแปรรายการ'],

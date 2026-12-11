@@ -35,9 +35,15 @@
   const env = { master, toast, vars: () => state.vars, locals: new Map(), setVar, addVar, listOf, listEdit, signal, fire, later, log: (...a) => log(...a), pulling: false };
   let varsDirty = false;
 
+  // ค่าในรายการ: ตัวเลข หรือข้อความ (เช่น ชื่อไฟล์เสียง)
+  function listItem(a) {
+    if (typeof a === 'number') return isFinite(a) ? a : 0;
+    const s = String(a == null ? '' : a).trim();
+    return s !== '' && isFinite(s) ? +s : s;
+  }
   // ตัวแปรกราฟมีชนิด: ตัวเลข / จำนวนเต็ม / จริง-เท็จ / รายการ
   function coerceVar(x, v) {
-    if (x.type === 'list') return Array.isArray(v) ? v.map((a) => +a || 0) : [];
+    if (x.type === 'list') return Array.isArray(v) ? v.map(listItem) : [];
     if (Array.isArray(v)) v = v.length;                 // รายการ → ตัวเลข = จำนวนค่าในรายการ
     if (x.type === 'bool') return v === true || v > 0.5 ? 1 : 0;
     if (x.type === 'int') return Math.round(v);
@@ -270,6 +276,7 @@
           continue;                                     // ไม่ส่งค่า → พารามิเตอร์กลับไปใช้ค่าที่ตั้งเอง
         }
         if (Array.isArray(v)) { if (!pd || !pd.anyval) v = v.length; }   // รายการเข้าช่องตัวเลข = จำนวนค่า
+        else if (typeof v === 'string') { if (!pd || !pd.anyval) v = parseFloat(v) || 0; }   // ข้อความเข้าช่องตัวเลข → แปลงเป็นตัวเลข
         else if (!isFinite(v)) v = 0;
         now.add(d.key); drive(n, d.key, v);
       }
@@ -339,7 +346,7 @@
     }
     applyInputs(n);
   }
-  function later(sec, n, out) { timers.push({ at: nowMs() + Math.max(0, +sec || 0) * 1000, n, out }); }
+  function later(sec, n, out, ok) { timers.push({ at: nowMs() + Math.max(0, +sec || 0) * 1000, n, out, ok }); }
   function fireNow(n, out) { steps = 0; n._ran = nowMs(); fire(n, out); }
   const alive = (n) => state.nodes.get(n.id) === n;
 
@@ -355,7 +362,7 @@
     if (timers.length) {
       const due = timers.filter((x) => x.at <= nowMs());
       for (const x of due) timers.splice(timers.indexOf(x), 1);
-      due.forEach((x) => { if (alive(x.n)) fire(x.n, x.out); });
+      due.forEach((x) => { if (alive(x.n) && (!x.ok || x.ok())) { x.n._ran = nowMs(); fire(x.n, x.out); } });
     }
     while (keyEvents.length) {
       const k = keyEvents.shift();
@@ -397,8 +404,108 @@
   }
   function flushSave() {
     clearTimeout(saveT); saveT = 0;
-    try { localStorage.setItem(STORE, JSON.stringify(serialize())); } catch (e) {}
+    const data = serialize();
+    try { localStorage.setItem(STORE, JSON.stringify(data)); } catch (e) {}
+    if (docs.list[docs.cur]) { docs.list[docs.cur].data = data; persistDocs(); }
     record(pendingLabel || 'แก้ไขกราฟ'); pendingLabel = null;
+  }
+
+  /* ---------- แท็บไฟล์: เปิดได้หลายไฟล์ ทำงานทีละไฟล์ (แท็บที่เลือก = ไฟเขียว) ---------- */
+  const DOCS_KEY = 'soundnode.docs';
+  const docs = { list: [], cur: 0 };
+  const newDocId = () => 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const BLANK = () => ({ app: 'SoundNode', v: 4, preset: null, vars: [], nodes: [], conns: [] });
+  // ภาพรวมของไฟล์ที่เก็บไว้ ในรูปเดียวกับ snapNow() (ไม่รวมค่าตัวแปร) ใช้ตรวจว่าแก้ไขแล้วยังไม่บันทึกไหม
+  const snapOf = (data) => JSON.stringify({ ...data, vars: (data.vars || []).map((v) => { const o = { ...v }; delete o.value; return o; }) });
+  function persistDocs() {
+    try { localStorage.setItem(DOCS_KEY, JSON.stringify({ cur: docs.cur, list: docs.list.map((d) => ({ id: d.id, name: d.name, named: !!d.named, data: d.data })) })); } catch (e) {}
+  }
+  // เก็บสถานะของแท็บปัจจุบัน (กราฟ ประวัติ มุมมอง) ก่อนสลับไปแท็บอื่น
+  function stashDoc() {
+    const d = docs.list[docs.cur]; if (!d) return;
+    flushPendingSave();
+    d.data = serialize(); d.hist = { list: hist.list.slice(), idx: hist.idx }; d.clean = cleanSnap; d.view = { ...state.view };
+  }
+  function openDoc(i, opt = {}) {
+    const d = docs.list[i]; if (!d) return;
+    docs.cur = i;
+    const data = d.data || BLANK();
+    state.preset = PRESETS.some((p) => p.id === data.preset) ? data.preset : null;
+    hist.restoring = true;
+    loadGraph(data, { label: opt.label || 'เปิดแท็บ “' + d.name + '”' });
+    hist.restoring = false;
+    clearTimeout(saveT); saveT = 0; pendingLabel = null;
+    if (d.hist) { hist.list = d.hist.list; hist.idx = d.hist.idx; } else { hist.list = []; hist.idx = -1; record(opt.label || 'เปิด “' + d.name + '”'); }
+    cleanSnap = d.clean != null ? d.clean : snapNow();
+    renderInfo(); markPreset();
+    if (d.view) { Object.assign(state.view, d.view); applyView(); drawWires(); } else requestAnimationFrame(() => fitView());
+    persistDocs(); renderTabs(); updateDock(); closeHelp();
+    if (!userPaused && ctx.state !== 'running') ctx.resume();
+  }
+  function switchDoc(i) {
+    if (i === docs.cur || !docs.list[i]) return;
+    stashDoc(); openDoc(i);
+    log('สลับไปไฟล์ “' + docs.list[i].name + '” (ไฟล์อื่นหยุดทำงาน)', 'sys');
+  }
+  function newDoc(name, data) {
+    stashDoc();
+    let k = 1; while (docs.list.some((d) => d.name === 'ไฟล์ใหม่ ' + k)) k++;
+    const d = { id: newDocId(), name: name || 'ไฟล์ใหม่ ' + k, named: !!name, data: data || BLANK() };
+    docs.list.push(d);
+    openDoc(docs.list.length - 1, { label: data ? 'เปิดไฟล์ ' + d.name : 'สร้างไฟล์ใหม่' });
+    if (!data) { toast('สร้าง “' + d.name + '” แล้ว — คลิกขวาที่พื้นที่ว่างเพื่อเพิ่มโหนด'); log('สร้างไฟล์ใหม่ “' + d.name + '”', 'sys'); }
+    return d;
+  }
+  function closeDoc(i) {
+    const d = docs.list[i]; if (!d) return;
+    const dirty = i === docs.cur ? !!cleanSnap && snapNow() !== cleanSnap : d.clean != null && !!d.data && snapOf(d.data) !== d.clean;
+    if (dirty && !confirm(`“${d.name}” ยังมีการแก้ไขที่ยังไม่ได้บันทึกเป็นไฟล์ .json — ปิดแท็บนี้เลยไหม?`)) return;
+    if (docs.list.length === 1) {               // ปิดแท็บสุดท้าย → เหลือไฟล์ว่างหนึ่งแท็บ
+      docs.list = [{ id: newDocId(), name: 'ไฟล์ใหม่ 1', named: false, data: BLANK() }];
+      openDoc(0, { label: 'สร้างไฟล์ใหม่' }); log('ปิดแท็บ “' + d.name + '”', 'sys');
+      return;
+    }
+    if (i === docs.cur) {
+      docs.list.splice(i, 1);
+      openDoc(Math.min(i, docs.list.length - 1));
+    } else {
+      docs.list.splice(i, 1);
+      if (i < docs.cur) docs.cur--;
+      persistDocs(); renderTabs();
+    }
+    log('ปิดแท็บ “' + d.name + '”', 'sys');
+  }
+  function renameDoc(i, span) {
+    const d = docs.list[i]; if (!d) return;
+    const inp = el('input', 'ftin'); inp.value = d.name; inp.spellcheck = false;
+    span.replaceWith(inp); inp.focus(); inp.select();
+    const done = (ok) => { const v = inp.value.trim(); if (ok && v) { d.name = v; d.named = true; persistDocs(); } renderTabs(); };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+    inp.addEventListener('blur', () => done(true));
+  }
+  const ftList = $('#ftlist');
+  function renderTabs() {
+    if (!ftList) return;                         // index.html รุ่นเก่า (ยังไม่มีแถบแท็บ)
+    ftList.innerHTML = '';
+    const live = ctx.state === 'running';
+    docs.list.forEach((d, i) => {
+      const on = i === docs.cur;
+      const t = el('div', 'ftab' + (on ? ' on' : '') + (on && live ? ' live' : ''));
+      t.title = on ? (live ? '● กำลังทำงานอยู่ — ' : '● เลือกอยู่ (เสียงหยุด) — ') + d.name + ' · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ' : 'หยุดอยู่ — คลิกเพื่อเปิดและเริ่มทำงาน';
+      t.innerHTML = '<i class="run"></i><span class="ftn"></span><button class="ftx" title="ปิดแท็บ">×</button>';
+      const nm = t.querySelector('.ftn'); nm.textContent = d.name;
+      t.addEventListener('click', (e) => { if (!e.target.closest('.ftx') && !e.target.closest('.ftin')) switchDoc(i); });
+      nm.addEventListener('dblclick', () => { if (on) renameDoc(i, nm); });
+      t.querySelector('.ftx').addEventListener('click', (e) => { e.stopPropagation(); closeDoc(i); });
+      ftList.appendChild(t);
+    });
+    const a = ftList.querySelector('.ftab.on'); if (a) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  if ($('#ftadd')) $('#ftadd').addEventListener('click', () => newDoc());
+  // ชื่อแท็บตามการทดลองที่โหลด (ถ้ายังไม่ได้ตั้งชื่อเอง)
+  function nameDocFromPreset() {
+    const d = docs.list[docs.cur]; if (!d || d.named) return;
+    d.name = curTitle(); persistDocs(); renderTabs();
   }
 
   const hist = { list: [], idx: -1, restoring: false };
@@ -575,6 +682,15 @@
       stopKeys(num);
       n.ctl[d.key] = (x) => { num.value = typeof x === 'number' ? +x.toFixed(4) : x; };
       r.appendChild(num);
+    } else if (d.kind === 'anyval') {
+      // ช่องค่าที่รับได้ทั้งตัวเลขและข้อความ (ค่าในรายการ)
+      const tx = el('input', 'txt wide'); tx.type = 'text'; tx.spellcheck = false; tx.value = v;
+      tx.placeholder = 'ตัวเลข หรือข้อความ';
+      const parse = (s) => { s = s.trim(); return s !== '' && isFinite(s) ? +s : s; };
+      tx.addEventListener('change', () => setParam(n, d.key, parse(tx.value), true));
+      stopKeys(tx);
+      n.ctl[d.key] = (x) => { if (document.activeElement !== tx) tx.value = Array.isArray(x) ? nice(x) : x == null ? '' : typeof x === 'number' ? +x.toFixed(4) : x; };
+      r.appendChild(tx);
     } else if (d.kind === 'text') {
       const tx = el('input', 'txt wide'); tx.type = 'text'; tx.value = v; tx.spellcheck = false;
       tx.addEventListener('input', () => setParam(n, d.key, tx.value, false));
@@ -1450,7 +1566,8 @@
   }
   function exportFile() {
     const blob = new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' });
-    const a = el('a'); a.href = URL.createObjectURL(blob); a.download = `soundnode-${state.preset || 'lab'}.json`; a.click();
+    const d = docs.list[docs.cur], nm = d ? d.name.replace(/[\\/:*?"<>|]+/g, '-').trim() : '';
+    const a = el('a'); a.href = URL.createObjectURL(blob); a.download = nm ? nm + '.json' : `soundnode-${state.preset || 'lab'}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     markClean(); toast('บันทึกเป็นไฟล์ ' + a.download + ' แล้ว'); log('บันทึกเป็นไฟล์ ' + a.download, 'sys');
   }
@@ -1886,11 +2003,13 @@ window.addEventListener('load', function () {
   const VAR_TYPES = [['num', 'ตัวเลข'], ['int', 'จำนวนเต็ม'], ['bool', 'จริง / เท็จ'], ['list', 'รายการ']];
   function normVar(v) {
     const type = v.type || 'num';
-    const value = type === 'list' ? (Array.isArray(v.value) ? v.value.map((a) => +a || 0) : []) : +v.value || 0;
+    const value = type === 'list' ? (Array.isArray(v.value) ? v.value.map(listItem) : []) : +v.value || 0;
     return { name: v.name, value, min: v.min ?? 0, max: v.max ?? 10, type, step: v.step ?? 0, unit: v.unit || '', desc: v.desc || '' };
   }
   const VAR_NODES = ['getvar', 'setvar', 'addvar', 'ev_var'];
-  const parseList = (s) => String(s).split(/[,\s]+/).filter(Boolean).map(Number).filter((x) => isFinite(x));
+  // แยกด้วยจุลภาค (ชื่อไฟล์มีช่องว่างได้) · ตัวเลข → ตัวเลข, อื่น ๆ → ข้อความ
+  const parseList = (s) => String(s).split(/[,\n]/).map((x) => x.trim()).filter(Boolean).map(listItem);
+  const showItem = (a) => (typeof a === 'number' ? String(+a.toFixed(4)) : a);
   const varUI = new Map();
   function renderVars() {
     const box = $('#vars'); box.innerHTML = ''; varUI.clear();
@@ -1928,7 +2047,8 @@ window.addEventListener('load', function () {
         tx.title = 'ค่าในรายการ คั่นด้วยจุลภาค — ID เริ่มจาก 0';
         const cnt = el('span', 'vcnt');
         upd = () => {
-          if (document.activeElement !== tx) tx.value = v.value.map((a) => +(+a).toFixed(4)).join(', ');
+          if (document.activeElement !== tx) tx.value = v.value.map(showItem).join(', ');
+          tx.title = 'ค่าในรายการ คั่นด้วยจุลภาค — ID เริ่มจาก 0\n' + v.value.map((a, i) => `ID ${i}: ${showItem(a)}`).join('\n');
           cnt.textContent = v.value.length ? `${v.value.length} ค่า · ID 0–${v.value.length - 1}` : 'รายการว่าง';
         };
         tx.addEventListener('change', () => { userSetVar(v, parseList(tx.value)); tx.blur(); upd(); save('แก้ค่าในรายการ'); });
@@ -2058,7 +2178,7 @@ window.addEventListener('load', function () {
     loadGraph(P, { label: 'โหลดการทดลอง “' + P.title + '”' });
     renderInfo(); markPreset();
     requestAnimationFrame(() => { fitView(); });
-    flushSave(); markClean();
+    flushSave(); markClean(); nameDocFromPreset();
     log('โหลดการทดลอง “' + P.title + '”', 'sys');
     if (!userPaused && ctx.state !== 'running') ctx.resume();
   }
@@ -2071,6 +2191,7 @@ window.addEventListener('load', function () {
     btnPower.classList.toggle('on', on);
     btnPower.querySelector('.lbl').textContent = on ? 'เสียงเปิดอยู่' : '▶ เริ่มเสียง';
     $('#sr').textContent = `${(ctx.sampleRate / 1000).toFixed(1)} kHz · ${on ? 'ทำงาน' : 'หยุด'}`;
+    renderTabs();
   }
   function togglePower() {
     if (ctx.state === 'running') { userPaused = true; ctx.suspend(); }
@@ -2089,11 +2210,10 @@ window.addEventListener('load', function () {
     const f = e.target.files[0]; if (!f) return;
     f.text().then((t) => {
       const d = JSON.parse(t);
-      flushPendingSave();
-      state.preset = PRESETS.some((p) => p.id === d.preset) ? d.preset : null;
-      loadGraph(d, { label: 'เปิดไฟล์ ' + f.name }); renderInfo(); markPreset(); requestAnimationFrame(() => fitView());
+      if (!d || !Array.isArray(d.nodes)) throw new Error('bad');
+      newDoc(f.name.replace(/\.json$/i, ''), d);            // เปิดไฟล์ = แท็บใหม่
       flushSave(); markClean();
-      toast('เปิดไฟล์ ' + f.name + ' แล้ว'); log('เปิดไฟล์ ' + f.name, 'sys');
+      toast('เปิดไฟล์ ' + f.name + ' ในแท็บใหม่แล้ว'); log('เปิดไฟล์ ' + f.name, 'sys');
     }).catch(() => toast('ไฟล์ไม่ถูกต้อง'));
     e.target.value = '';
   });
@@ -2125,19 +2245,32 @@ window.addEventListener('load', function () {
   applyView();
   try { setFlow(localStorage.getItem('soundnode.flow') !== '0'); } catch (e) { setFlow(true); }
   let restored = false;
-  try {
-    const raw = localStorage.getItem(STORE);
-    if (raw) {
-      const d = JSON.parse(raw);
-      if (d && d.nodes && d.nodes.length) {
-        state.preset = PRESETS.some((p) => p.id === d.preset) ? d.preset : null;
-        loadGraph(d, { label: 'เปิดกราฟล่าสุด' }); restored = true;
-      }
+  try {                                        // แท็บไฟล์ที่เปิดค้างไว้ครั้งก่อน
+    const saved = JSON.parse(localStorage.getItem(DOCS_KEY) || 'null');
+    if (saved && Array.isArray(saved.list) && saved.list.length) {
+      docs.list = saved.list.map((d) => ({ id: d.id || newDocId(), name: d.name || 'ไฟล์', named: !!d.named, data: d.data || BLANK() }));
+      docs.cur = clamp(saved.cur | 0, 0, docs.list.length - 1);
+      const d = docs.list[docs.cur].data;
+      state.preset = PRESETS.some((p) => p.id === d.preset) ? d.preset : null;
+      loadGraph(d, { label: 'เปิดกราฟล่าสุด' }); restored = true;
     }
   } catch (e) {}
-  if (!restored) { state.preset = PRESETS[0].id; loadGraph(PRESETS[0], { label: 'เริ่มต้น' }); }
+  if (!restored) {
+    try {                                      // รุ่นก่อนมีแท็บ: กราฟเดียวใน soundnode.v4
+      const raw = localStorage.getItem(STORE);
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (d && d.nodes && d.nodes.length) {
+          state.preset = PRESETS.some((p) => p.id === d.preset) ? d.preset : null;
+          loadGraph(d, { label: 'เปิดกราฟล่าสุด' }); restored = true;
+        }
+      }
+    } catch (e) {}
+    if (!restored) { state.preset = PRESETS[0].id; loadGraph(PRESETS[0], { label: 'เริ่มต้น' }); }
+    docs.list = [{ id: newDocId(), name: curTitle(), named: false, data: null }]; docs.cur = 0;
+  }
   renderVars(); renderInfo(); markPreset(); updatePower();
-  flushSave(); markClean();
+  flushSave(); markClean(); renderTabs();
   setPanels(panels.left, panels.right);
   requestAnimationFrame(() => { fitView(); drawWires(); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => drawWires());
@@ -2145,5 +2278,5 @@ window.addEventListener('load', function () {
   // ลิงก์ตรงไปยังการทดลอง เช่น index.html?preset=studio
   try { const q = new URLSearchParams(location.search).get('preset'); if (q && PRESETS.some((p) => p.id === q)) applyPreset(q); } catch (e) {}
 
-  window.SoundNode = { state, ctx, applyPreset, fitView, setFlow, undo, redo, hist, setSelection, copySel, paste, setPanels, panels };
+  window.SoundNode = { state, ctx, applyPreset, fitView, setFlow, undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc };
 })();
