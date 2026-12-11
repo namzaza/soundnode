@@ -87,6 +87,43 @@
   }
   // ส่งสัญญาณ → โหนด “เมื่อได้รับสัญญาณ” ที่ชื่อตรงกันทำงาน (เข้าคิว ประมวลผลในเฟรมเดียวกัน)
   function signal(name, vals) { sigEvents.push({ name: String(name), vals }); }
+
+  /* ---------- ตัวจับเวลาแบบตั้งชื่อ: เดินตามลำดับวินาที [s0, s1, …] วนซ้ำได้ ---------- */
+  const namedTimers = new Map();
+  function timerStart(name, seq, loop) {
+    namedTimers.set(name, { name, seq: seq.slice(), loop, i: 0, round: 1, at: nowMs() + seq[0] * 1000, paused: false, left: 0 });
+  }
+  function timerCtl(name, mode) {
+    const t = namedTimers.get(name); if (!t) return null;
+    if (mode === 'toggle') mode = t.paused ? 'resume' : 'pause';
+    if (mode === 'stop') { namedTimers.delete(name); return 'หยุดแล้ว'; }
+    if (mode === 'pause' && !t.paused) { t.paused = true; t.left = t.at - nowMs(); }
+    if (mode === 'resume' && t.paused) { t.paused = false; t.at = nowMs() + t.left; }
+    return t.paused ? 'หยุดชั่วคราว' : 'ทำงานต่อ';
+  }
+  function timerInfo(name) {
+    const t = namedTimers.get(name); if (!t) return null;
+    return { paused: t.paused, i: t.i, round: t.round, left: (t.paused ? t.left : t.at - nowMs()) / 1000, seq: t.seq, loop: t.loop };
+  }
+  window.SN_TIMERS = { info: timerInfo };
+  Object.assign(env, { timerStart, timerCtl, timerInfo });
+  // เรียกทุกเฟรมจาก runEvents: ช่วงไหนครบ → โหนด “เมื่อตัวจับเวลาเกิดผล” ชื่อเดียวกันทำงาน
+  function runTimers() {
+    for (const t of [...namedTimers.values()]) {
+      if (t.paused || nowMs() < t.at) continue;
+      const i = t.i, r = t.round, sec = t.seq[i];
+      let done = false;
+      t.i++;
+      if (t.i >= t.seq.length) { if (t.loop) { t.i = 0; t.round++; } else done = true; }
+      if (done) namedTimers.delete(t.name);
+      else { t.at += t.seq[t.i] * 1000; if (t.at < nowMs() - 1000) t.at = nowMs() + t.seq[t.i] * 1000; }   // แท็บถูกพักนาน → ไม่ยิงย้อนหลังรัว ๆ
+      for (const n of [...state.nodes.values()]) if (n.type === 'ev_timer' && String(n.params.name) === t.name) {
+        n.vout = [i, r, sec]; n._got = (n._got || 0) + 1; n._ran = nowMs();
+        fire(n, 0);
+        if (done) fire(n, 1);
+      }
+    }
+  }
   // ผู้ใช้ปรับค่าตัวแปรเองที่แผงซ้าย → เกิดอีเวนต์ “ตัวแปรเปลี่ยน” ด้วย
   function userSetVar(v, x) {
     const old = v.value; v.value = x;
@@ -113,7 +150,7 @@
     state.nodes.set(n.id, n);
     renderNode(n);
     graphChanged();
-    if (type === 'setlocal' || type === 'signal') refreshVarNodes();
+    if (type === 'setlocal' || type === 'signal' || type === 'timer_start') refreshVarNodes();
     if (def.osc && !opt.batch) resync();
     if (!opt.batch) save('เพิ่มโหนด “' + n.title + '”');
     return n;
@@ -126,7 +163,7 @@
     n.taps.forEach((t) => t.disconnect());
     n.el.remove(); state.nodes.delete(id); state.sel.delete(id);
     if (helpEl._id === id) closeHelp();
-    if (n.type === 'setlocal' || n.type === 'signal') refreshVarNodes();
+    if (n.type === 'setlocal' || n.type === 'signal' || n.type === 'timer_start') refreshVarNodes();
     graphChanged();
     if (!batch) { drawWires(); updateSelInfo(); save('ลบโหนด “' + n.title + '”'); }
   }
@@ -188,7 +225,7 @@
       n.el.remove();
     }
     state.nodes.clear(); state.conns = []; state.sel.clear();
-    env.locals.clear(); timers.length = 0; varEvents.length = 0; keyEvents.length = 0; sigEvents.length = 0;
+    env.locals.clear(); timers.length = 0; varEvents.length = 0; keyEvents.length = 0; sigEvents.length = 0; namedTimers.clear();
     graphChanged(); drawWires(); updateSelInfo();
   }
 
@@ -364,6 +401,7 @@
       for (const x of due) timers.splice(timers.indexOf(x), 1);
       due.forEach((x) => { if (alive(x.n) && (!x.ok || x.ok())) { x.n._ran = nowMs(); fire(x.n, x.out); } });
     }
+    runTimers();
     while (keyEvents.length) {
       const k = keyEvents.shift();
       all.filter((n) => n.type === 'ev_key' && String(n.params.key).toLowerCase() === k).forEach((n) => { n._ran = nowMs(); fire(n, 0); });
@@ -741,7 +779,7 @@
       });
       n.ctl[d.key] = paint;
       r.appendChild(sel);
-    } else if (d.kind === 'select' || d.kind === 'varselect' || d.kind === 'localselect' || d.kind === 'listsel' || d.kind === 'sigselect') {
+    } else if (d.kind === 'select' || d.kind === 'varselect' || d.kind === 'localselect' || d.kind === 'listsel' || d.kind === 'sigselect' || d.kind === 'timersel') {
       const sel = el('select', 'dd wide');
       const dyn = d.kind !== 'select';
       const namesOf = (type) => [...new Set([...state.nodes.values()].filter((o) => o.type === type).map((o) => String(o.params.name)))].map((s) => [s, s]);
@@ -750,12 +788,13 @@
           : d.kind === 'listsel' ? state.vars.filter((x) => x.type === 'list').map((x) => [x.name, x.name])
           : d.kind === 'localselect' ? namesOf('setlocal')
           : d.kind === 'sigselect' ? namesOf('signal')
+          : d.kind === 'timersel' ? namesOf('timer_start')
           : d.options;
         if (d.any) opts = [['', '— ทุกตัวแปร —'], ...opts];
         sel.innerHTML = '';
         if (dyn && !opts.some(([o]) => o === n.params[d.key])) {
           const o = el('option'); o.value = n.params[d.key];
-          const none = d.kind === 'listsel' ? '— เลือกตัวแปรรายการ / ต่อเส้น ◆ —' : d.kind === 'sigselect' ? '— เลือกสัญญาณ —' : '— เลือกตัวแปร —';
+          const none = d.kind === 'listsel' ? '— เลือกตัวแปรรายการ / ต่อเส้น ◆ —' : d.kind === 'sigselect' ? '— เลือกสัญญาณ —' : d.kind === 'timersel' ? '— เลือกตัวจับเวลา —' : '— เลือกตัวแปร —';
           o.textContent = n.params[d.key] ? n.params[d.key] + ' (ยังไม่มี)' : none; sel.appendChild(o);
         }
         opts.forEach(([val, txt]) => { const o = el('option'); o.value = val; o.textContent = txt; sel.appendChild(o); });
