@@ -1066,6 +1066,162 @@
     },
   };
 
+  /* ---------------- อ่านออกเสียง (เสียงอ่านของเบราว์เซอร์ Web Speech) ---------------- */
+  const TTS = window.speechSynthesis || null;
+  let ttsVoices = [];
+  const ttsHold = new Set();
+  const loadVoices = () => { if (TTS) ttsVoices = TTS.getVoices() || []; };
+  if (TTS) { loadVoices(); TTS.addEventListener && TTS.addEventListener('voiceschanged', loadVoices); }
+  // เลือกเสียงที่ดีที่สุดของภาษา: เสียงธรรมชาติ (Natural/Online) ก่อน
+  const pickVoice = (lang) => {
+    const L = lang.toLowerCase(), base = L.split('-')[0];
+    const vs = ttsVoices.filter((v) => v.lang && v.lang.toLowerCase().replace('_', '-').startsWith(base));
+    const exact = vs.filter((v) => v.lang.toLowerCase().replace('_', '-') === L);
+    const pool = exact.length ? exact : vs;
+    return pool.find((v) => /natural|online|premium/i.test(v.name)) || pool[0] || null;
+  };
+  const LANGS = [['th-TH', 'ไทย'], ['en-US', 'อังกฤษ (US)'], ['en-GB', 'อังกฤษ (UK)'], ['ja-JP', 'ญี่ปุ่น'], ['zh-CN', 'จีน'], ['ko-KR', 'เกาหลี'], ['fr-FR', 'ฝรั่งเศส'], ['de-DE', 'เยอรมัน']];
+  DEFS.speak = {
+    title: 'อ่านออกเสียง', cat: 'action',
+    desc: 'อ่านข้อความออกเสียงด้วยเสียงอ่านของเบราว์เซอร์ · ใส่ {x} ในข้อความเพื่อแทนด้วยค่าที่ต่อเข้ามา',
+    inputs: [], outputs: [], exec: { in: true, outs: ['ทำต่อทันที', 'เมื่ออ่านจบ'] },
+    params: [
+      { key: 'text', label: 'ข้อความ', kind: 'area', def: 'สวัสดีครับ ค่าตอนนี้คือ {x}' },
+      { key: 'x', label: 'ค่า {x}', kind: 'anyval', def: 0, port: true, anyval: true },
+      { key: 'lang', label: 'ภาษา', kind: 'select', def: 'th-TH', options: LANGS },
+      { key: 'rate', label: 'ความเร็ว ×', kind: 'range', min: 0.5, max: 2, step: 0.05, def: 1, port: true },
+      { key: 'pitch', label: 'ระดับเสียง', kind: 'range', min: 0, max: 2, step: 0.05, def: 1, port: true },
+      { key: 'vol', label: 'ความดัง', kind: 'range', min: 0, max: 1, step: 0.01, def: 1, port: true },
+      { key: 'cut', label: 'หยุดประโยคเดิมก่อน', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่ (ต่อคิว)'] },
+    ],
+    create(ctx) {
+      let mine = 0;
+      return {
+        inputs: [], outputs: [],
+        running: () => ctx.state === 'running',
+        add() { mine++; }, done() { mine = Math.max(0, mine - 1); },
+        speaking: () => mine > 0,
+        dispose() { if (mine && TTS) TTS.cancel(); },
+      };
+    },
+    run(n, env) {
+      const x = n.pe.x, xs = Array.isArray(x) ? x.join(', ') : typeof x === 'number' ? String(+x.toFixed(4)) : String(x == null ? '' : x);
+      const text = String(n.pe.text).replace(/\{x\}/g, xs).trim();
+      n._text = text;
+      if (!TTS) { n._err = 'เบราว์เซอร์นี้ไม่มีเสียงอ่าน'; env.log(`${n.title}: ${n._err}`, 'warn', n); return 0; }
+      if (!text) return 0;
+      if (!n.audio.running()) { n._err = 'ปิดเสียงอยู่ — กด ▶ เริ่มเสียง'; return 0; }
+      loadVoices();
+      const v = pickVoice(n.pe.lang);
+      if (!v && ttsVoices.length) { n._err = `ไม่มีเสียงอ่าน${(LANGS.find((l) => l[0] === n.pe.lang) || ['', n.pe.lang])[1]}ในเครื่องนี้ (ลองเบราว์เซอร์ Edge)`; env.log(`${n.title}: ${n._err}`, 'warn', n); }
+      else n._err = null;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = n.pe.lang; if (v) u.voice = v;
+      u.rate = clamp(+n.pe.rate || 1, 0.1, 4); u.pitch = clamp(+n.pe.pitch, 0, 2); u.volume = clamp(+n.pe.vol, 0, 1);
+      n._voice = v ? v.name : n.pe.lang;
+      let ended = false;
+      ttsHold.add(u);                     // Chrome: ต้องเก็บอ้างอิงไว้ ไม่งั้น onend อาจไม่ถูกเรียก
+      const end = () => { if (ended) return; ended = true; ttsHold.delete(u); n.audio.done(); env.later(0, n, 1); };
+      u.onend = end; u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') env.log(`${n.title}: อ่านไม่สำเร็จ (${e.error})`, 'warn', n); ended = true; ttsHold.delete(u); n.audio.done(); };
+      if (n.pe.cut) TTS.cancel();
+      n.audio.add(); n._count = (n._count || 0) + 1;
+      TTS.speak(u);
+      return 0;
+    },
+    readout(n) {
+      if (n._err) return `<span class="na">${esc(n._err)}</span>`;
+      if (!n._text) return notYet;
+      return `${n.audio.speaking() ? '🔊' : '■'} “${esc(n._text.length > 40 ? n._text.slice(0, 40) + '…' : n._text)}”<br><span class="na">${esc(n._voice || '')}</span>`;
+    },
+  };
+
+  /* ---------------- บันทึกเสียง (เก็บเป็นไฟล์ WAV ในเครื่อง เล่นต่อด้วย “เล่นไฟล์เสียง”) ---------------- */
+  function encodeWav(chunks, len, sr) {
+    const nc = 2, buf = new ArrayBuffer(44 + len * nc * 2), dv = new DataView(buf);
+    const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+    ws(0, 'RIFF'); dv.setUint32(4, 36 + len * nc * 2, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, nc, true); dv.setUint32(24, sr, true);
+    dv.setUint32(28, sr * nc * 2, true); dv.setUint16(32, nc * 2, true); dv.setUint16(34, 16, true);
+    ws(36, 'data'); dv.setUint32(40, len * nc * 2, true);
+    let o = 44;
+    for (let k = 0; k < chunks[0].length; k++) {
+      const L = chunks[0][k], R = chunks[1][k];
+      for (let i = 0; i < L.length; i++) {
+        const l = clamp(L[i], -1, 1), r = clamp(R[i], -1, 1);
+        dv.setInt16(o, l < 0 ? l * 0x8000 : l * 0x7fff, true); dv.setInt16(o + 2, r < 0 ? r * 0x8000 : r * 0x7fff, true); o += 4;
+      }
+    }
+    return buf;
+  }
+  DEFS.recorder = {
+    title: 'บันทึกเสียง', cat: 'action',
+    desc: 'บันทึกเสียงที่ต่อเข้ามา (เช่น ไมโครโฟน) เป็นไฟล์ WAV ในเครื่อง → ต่อ ◆ ชื่อไฟล์ เข้า “เล่นไฟล์เสียง” เพื่อเล่นกลับ',
+    inputs: ['เสียงเข้า'], outputs: ['ผ่าน'], vouts: ['ชื่อไฟล์', 'ความยาว s', 'กำลังบันทึก (1/0)'],
+    exec: { in: true, outs: ['ทำต่อทันที', 'เมื่อบันทึกเสร็จ'] },
+    params: [
+      { key: 'name', label: 'ชื่อไฟล์', kind: 'text', def: 'เสียงบันทึก1' },
+      { key: 'mode', label: 'คำสั่ง', kind: 'select', def: 'toggle', options: [['start', 'เริ่มบันทึก'], ['stop', 'หยุดและเก็บไฟล์'], ['toggle', 'สลับ เริ่ม / หยุด']] },
+      { key: 'max', label: 'บันทึกนานสุด (วินาที)', kind: 'num', def: 5, port: true },
+      { key: 'dl', label: 'ไฟล์', kind: 'button', text: '⬇ ดาวน์โหลด WAV', act: 'download' },
+    ],
+    create(ctx, p, env) {
+      const inp = ctx.createGain(), out = ctx.createGain();
+      inp.connect(out);
+      const sp = ctx.createScriptProcessor(4096, 2, 2), sink = ctx.createGain(); sink.gain.value = 0;
+      inp.connect(sp); sp.connect(sink); sink.connect(ctx.destination);
+      const R = { on: false, chunks: [[], []], len: 0, max: 0, done: null, file: '', dur: 0, bytes: null, saving: false };
+      const finish = () => {
+        if (!R.on) return;
+        R.on = false;
+        const secs = R.len / ctx.sampleRate, cb = R.done; R.done = null;
+        if (secs < 0.05) { env.toast('ยังไม่มีเสียงเข้า — ต่อไมโครโฟนเข้า ● เสียงเข้า แล้วเปิดเสียง'); R.chunks = [[], []]; return; }
+        const name = String(p.name || 'เสียงบันทึก').trim() + '.wav';
+        R.bytes = encodeWav(R.chunks, R.len, ctx.sampleRate); R.chunks = [[], []]; R.saving = true;
+        AudioStore.put(ctx, name, R.bytes).then(() => {
+          R.saving = false; R.file = name; R.dur = secs;
+          env.log(`บันทึกเสียง ${secs.toFixed(1)} s เป็น “${name}” แล้ว`, 'sys');
+          cb && cb();
+        });
+      };
+      sp.onaudioprocess = (e) => {
+        if (!R.on) return;
+        const b = e.inputBuffer;
+        for (let c = 0; c < 2; c++) R.chunks[c].push(new Float32Array(b.getChannelData(Math.min(c, b.numberOfChannels - 1))));
+        R.len += b.length;
+        if (R.len >= ctx.sampleRate * R.max) finish();
+      };
+      return {
+        inputs: [inp], outputs: [out],
+        // ชื่อ recStart/recStop: ห้ามใช้ start() เพราะแอปเรียก start(t) ของทุกโหนดตอนซิงก์เฟส
+        recStart(max, done) { R.chunks = [[], []]; R.len = 0; R.max = clamp(+max || 5, 0.2, 600); R.done = done; R.on = true; },
+        recStop: finish,
+        info: () => ({ on: R.on, t: R.len / ctx.sampleRate, max: R.max, file: R.file, dur: R.dur, saving: R.saving, running: ctx.state === 'running' }),
+        download() {
+          if (!R.bytes) { env.toast('ยังไม่มีเสียงที่บันทึก'); return; }
+          const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([R.bytes], { type: 'audio/wav' })); a.download = R.file || 'บันทึก.wav';
+          document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        },
+        dispose() { R.on = false; sp.onaudioprocess = null; inp.disconnect(); sp.disconnect(); sink.disconnect(); out.disconnect(); },
+      };
+    },
+    run(n, env) {
+      const i = n.audio.info();
+      const mode = n.pe.mode === 'toggle' ? (i.on ? 'stop' : 'start') : n.pe.mode;
+      if (mode === 'start') {
+        if (!i.running) env.toast('เปิดเสียงก่อน (▶ เริ่มเสียง) จึงจะบันทึกได้');
+        n.audio.recStart(n.pe.max, () => env.later(0, n, 1));
+      } else n.audio.recStop();
+      return 0;
+    },
+    compute(n) { const i = n.audio.info(); return [i.file, i.dur, i.on ? 1 : 0]; },
+    readout(n) {
+      const i = n.audio.info();
+      if (i.on) return `<b style="color:#f0584e">⏺ กำลังบันทึก</b> ${i.t.toFixed(1)} / ${i.max} s`;
+      if (i.saving) return '<span class="na">กำลังเก็บไฟล์…</span>';
+      return i.file ? `■ <b>${esc(i.file)}</b> · ${i.dur.toFixed(1)} s` : '<span class="na">ยังไม่ได้บันทึก</span>';
+    },
+  };
+
   /* ---------------- สัญญาณ (ส่ง ↔ รับตามชื่อ) ---------------- */
   DEFS.signal = {
     title: 'ส่งสัญญาณ', cat: 'action',
@@ -1205,20 +1361,23 @@
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
       { key: 'name', label: 'ชื่อตัวจับเวลา', kind: 'text', def: 'ตัวจับเวลา1' },
-      { ...LIST, label: 'ลำดับ (รายการวินาที)' },
-      { key: 'secs', label: 'หรือพิมพ์ลำดับ (วินาที)', kind: 'text', def: '1, 2, 3' },
+      // รับเฉพาะรายการตัวเลข: ต้องต่อเส้นจาก “ประกอบรายการ” หรือ “รับตัวแปรโหนดกราฟ” ที่เป็นตัวแปรรายการ
+      { key: 'list', label: 'ลำดับ (รายการวินาที)', kind: 'wire', def: null, port: true, anyval: true, listOnly: true, hint: 'ต่อเส้นจาก ประกอบรายการ / ตัวแปรรายการ' },
       { key: 'loop', label: 'วนซ้ำ', kind: 'toggle', def: false, port: true, labels: ['ใช่', 'ไม่'] },
     ],
     run(n, env) {
-      const fromList = env.listOf(n.pe.list);
-      const raw = fromList || String(n.pe.secs).split(/[,\s]+/);
-      const seq = raw.map((x) => +val(x)).filter((x) => isFinite(x) && x > 0);
-      if (!seq.length) { n._last = null; env.log(`${n.title}: ลำดับวินาทีว่าง — ใส่รายการเช่น 1, 2, 3`, 'warn', n); return 0; }
+      const a = n.pe.list;
+      if (!Array.isArray(a)) { n._last = null; n._err = 'ยังไม่ได้ต่อรายการวินาที'; env.log(`${n.title}: ต้องต่อเส้น ◆ ลำดับ จาก “ประกอบรายการ” หรือตัวแปรรายการ (ค่าเดียว = จับเวลาครั้งเดียว)`, 'warn', n); return 0; }
+      const bad = a.filter((x) => typeof val(x) !== 'number' || !(val(x) > 0));
+      const seq = a.map(val).filter((x) => typeof x === 'number' && x > 0);
+      if (bad.length) env.log(`${n.title}: ข้ามค่าที่ไม่ใช่ตัวเลขบวก ${nice(bad)} — ลำดับต้องเป็นวินาที เช่น 10, 3, 8`, 'warn', n);
+      if (!seq.length) { n._last = null; n._err = 'รายการไม่มีวินาทีที่ใช้ได้'; return 0; }
       env.timerStart(String(n.pe.name), seq, !!n.pe.loop);
-      n._last = seq; n._src = fromList ? 'รายการ' : 'ที่พิมพ์';
+      n._last = seq; n._err = null;
       return 0;
     },
     readout(n) {
+      if (n._err) return `<span class="na">${esc(n._err)}</span>`;
       if (n._last == null) return notYet;
       const t = window.SN_TIMERS && window.SN_TIMERS.info(String(n.pe.name));
       return `<b>${esc(n.pe.name)}</b> ${nice(n._last)} s${n.pe.loop ? ' ⟲' : ''}` + (t ? ` · ${t.paused ? '❚❚ หยุดชั่วคราว' : '▶ ลำดับ ' + t.i}` : ' · <span class="na">จบแล้ว</span>');
@@ -1681,10 +1840,12 @@
     ts_make: ['ใส่ ปี เดือน วัน ชั่วโมง นาที วินาที (เวลาไทย) ได้ประทับเวลา', 'ปีมากกว่า 2400 ถือเป็น พ.ศ. (ลบ 543 ให้อัตโนมัติ)', 'ใส่ค่าเกินได้ เช่น เดือน 13 = มกราคมปีถัดไป · ใช้คำนวณนับถอยหลังถึงวันสำคัญ'],
     ts_format: ['เลือกรูปแบบ แล้วนำ ◆ ข้อความ ไปใส่ {x} ของ “พิมพ์สตริง”', 'รูปแบบเต็มเป็นภาษาไทย ปี พ.ศ. เช่น วันพฤหัสบดีที่ 11 ธันวาคม 2569'],
     duration: ['ต่อจำนวนวินาที เช่น ประทับเวลาเป้าหมาย − ประทับเวลาปัจจุบัน', 'ได้ วัน ชั่วโมง นาที วินาที และข้อความ “12 วัน 03:04:05” · ค่าลบ = เลยมาแล้ว'],
-    timer_start: ['ตั้งชื่อตัวจับเวลา แล้วกำหนดลำดับวินาที: เลือกตัวแปรรายการ ต่อเส้น ◆ รายการ หรือพิมพ์ เช่น 10, 3, 8', 'ช่วงแรกครบ (10 s) → เกิดผลลำดับ 0, อีก 3 s → ลำดับ 1, อีก 8 s → ลำดับ 2', 'วนซ้ำ = ครบลำดับแล้วเริ่มลำดับ 0 ใหม่ (ค่าวนซ้ำปัจจุบัน +1) · เริ่มชื่อเดิมซ้ำ = เริ่มนับใหม่'],
+    timer_start: ['ตั้งชื่อตัวจับเวลา แล้วต่อเส้น ◆ ลำดับ จาก “ประกอบรายการ” หรือ “รับตัวแปรโหนดกราฟ” (ตัวแปรรายการ) เท่านั้น — รับเฉพาะรายการตัวเลขวินาที', 'จับเวลาครั้งเดียว: ใช้ “ประกอบรายการ” ค่าเดียว เช่น [5]','ช่วงแรกครบ (10 s) → เกิดผลลำดับ 0, อีก 3 s → ลำดับ 1, อีก 8 s → ลำดับ 2', 'วนซ้ำ = ครบลำดับแล้วเริ่มลำดับ 0 ใหม่ (ค่าวนซ้ำปัจจุบัน +1) · เริ่มชื่อเดิมซ้ำ = เริ่มนับใหม่'],
     ev_timer: ['เลือกชื่อตัวจับเวลาที่ตั้งไว้ใน “เริ่มตัวจับเวลา”', '◆ ลำดับ = ช่วงที่เพิ่งครบ (เริ่มจาก 0) · ◆ ค่าวนซ้ำปัจจุบัน = รอบที่ (เริ่มจาก 1)', 'ต่อ ◆ ลำดับ เข้า “หลายสาขา” เพื่อทำงานต่างกันในแต่ละช่วง', 'ไม่วนซ้ำ: เมื่อครบช่วงสุดท้ายจะไปทาง “จบลำดับ” ด้วย'],
     timer_ctl: ['หยุดถาวร: ลบตัวจับเวลา (เริ่มใหม่ด้วย “เริ่มตัวจับเวลา”)', 'หยุดชั่วคราว / ทำต่อ: เวลาที่เหลือถูกเก็บไว้ · สลับ: ใช้ปุ่มเดียวกดหยุด–ทำต่อ'],
     timer_state: ['ดูได้ตลอดเวลา: ทำงานอยู่ไหม ลำดับถัดไป รอบที่เท่าไร และเหลืออีกกี่วินาที', 'ใช้ ◆ เหลือ (วินาที) ทำตัวเลขนับถอยหลังบนจอ'],
+    speak: ['พิมพ์ข้อความ ใส่ {x} เพื่อแทนด้วยค่าที่ต่อเข้ามา (ตัวเลข ข้อความ หรือรายการ)', 'เลือกภาษา → ใช้เสียงอ่านภาษานั้นที่มีในเครื่อง (เสียงธรรมชาติก่อน) · เบราว์เซอร์ Edge มีเสียงอ่านภาษาไทยให้', 'อ่านจบแล้วไปทาง “เมื่ออ่านจบ” · เสียงอ่านออกลำโพงของเครื่องโดยตรง ไม่ผ่านโหนดลำโพง/การอัดเสียง'],
+    recorder: ['ต่อเสียงเข้า ● (เช่น ไมโครโฟน หรือเสียงในกราฟ) — เสียงผ่านไปช่อง “ผ่าน” ได้ตามปกติ', 'คำสั่ง เริ่ม / หยุด / สลับ · ครบ “บันทึกนานสุด” แล้วหยุดและเก็บไฟล์ให้เอง', 'เก็บเสร็จ → ทาง “เมื่อบันทึกเสร็จ” และ ◆ ชื่อไฟล์ ต่อเข้า “เล่นไฟล์เสียง” เพื่อเล่นกลับได้ทันที', 'ไฟล์อยู่ในเครื่องนี้ (เปิดแอปใหม่ยังอยู่) · กด ⬇ ดาวน์โหลด WAV เพื่อเก็บออกมา'],
     playfile: ['เลือกไฟล์ในโหนด หรือต่อเส้น ◆ ชื่อไฟล์จาก “รับค่าที่สอดคล้องกับรายการ” (รายการชื่อไฟล์เสียง)', 'เส้นขาวมาถึง → เล่นหนึ่งครั้ง · ทาง “ทำต่อทันที” ไปต่อเลย · ทาง “เมื่อเล่นจบ” ไปต่อเมื่อเสียงจบ', 'ต่อ ● เสียงออก ไปยังลำโพง (ผ่าน Σ ได้)', 'ไฟล์ใน audio/ ต้องเปิดผ่าน localhost'],
     list_has: ['ได้ 1 ถ้ามีค่านี้ในรายการ ไม่มีได้ 0', 'ต่อเข้า “เงื่อนไข” ของสองสาขาได้ทันที เช่น ถ้ายังไม่มีโน้ตนี้ ค่อยแทรก'],
     list_len: ['ให้จำนวนค่าในรายการ', 'ID สุดท้าย = ความยาว − 1 · ใช้ร่วมกับ % เพื่อวนกลับไป ID 0'],
