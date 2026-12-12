@@ -33,7 +33,7 @@
     title: 'เมื่อตัวแปรกำหนดเองมีการเปลี่ยนแปลง', cat: 'event',
     desc: 'ทำงานเมื่อค่าตัวแปรกราฟเปลี่ยน ได้ค่าก่อนและหลังเปลี่ยน',
     inputs: [], outputs: [], vouts: ['ค่าก่อนเปลี่ยน', 'ค่าหลังเปลี่ยน'], exec: { in: false, outs: [''] },
-    params: [{ key: 'name', label: 'ตัวแปร', kind: 'varselect', def: '', any: true }],
+    params: [{ key: 'name', label: 'ตัวแปร', kind: 'varselect', def: '', any: true, port: true, anyval: true, type: 'str' }],
     readout(n) { return n._evName == null ? '<span class="na">รอการเปลี่ยนแปลง</span>' : `<b>${esc(n._evName)}</b> ${nice(n.vout[0])} → ${nice(n.vout[1])}`; },
   };
 
@@ -200,7 +200,7 @@
     ev_keyup: { sub: 'แป้นพิมพ์ ปุ่ม และ MIDI' },
     ev_button: { sub: 'แป้นพิมพ์ ปุ่ม และ MIDI' },
     ev_midi: { sub: 'แป้นพิมพ์ ปุ่ม และ MIDI' },
-    ev_var: { sub: 'ค่าและตัวแปร', vtypes: (n, env) => { const t = (n.params.name && env && env.varType(n.params.name)) || 'any'; return [t, t]; } },
+    ev_var: { sub: 'ค่าและตัวแปร', vtypes: (n, env) => { const t = (n.params.name && env && !env.srcType(n, 'name') && env.varType(n.params.name)) || 'any'; return [t, t]; } },
     ev_cross: { sub: 'ค่าและตัวแปร' },
     ev_audioend: { sub: 'เสียง' },
     ev_pitch: { sub: 'เสียง' },

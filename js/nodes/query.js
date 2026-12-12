@@ -10,8 +10,8 @@
     title: 'รับตัวแปรโหนดกราฟ', cat: 'query',
     desc: 'อ่านค่าตัวแปรกราฟ (เมนู ☰ → การจัดการตัวแปร)',
     inputs: [], outputs: [], vouts: ['ค่าตัวแปร'],
-    params: [{ key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' }],
-    compute(n, t, env) { const v = env.vars().find((x) => x.name === n.pe.name); return [v ? (Array.isArray(v.value) ? v.value : +v.value) : null]; },
+    params: [{ key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '', port: true, anyval: true, type: 'str' }],
+    compute(n, t, env) { const v = env.vars().find((x) => x.name === n.pe.name); return [v ? (Array.isArray(v.value) || typeof v.value === 'string' ? v.value : +v.value) : null]; },
     readout(n) { return `<b>${esc(n.pe.name) || '—'}</b> = ${nice(n.vout[0])}`; },
   };
 
@@ -229,7 +229,7 @@
   const row = (tb, r) => tb.rows[r] || [];
 
   annotate({
-    getvar: { sub: 'ตัวแปร', rebuildOn: ['name'], vtypes: (n, env) => [(env && n.params.name && env.varType(n.params.name)) || 'any'] },
+    getvar: { sub: 'ตัวแปร', rebuildOn: ['name'], vtypes: (n, env) => [(env && !env.srcType(n, 'name') && n.params.name && env.varType(n.params.name)) || 'any'] },
     getlocal: { sub: 'ตัวแปร', vtypes: ['any'] },
     list_get: { sub: 'รายการ', rebuildOn: ['list'], vtypes: (n, env) => [listElem(n, env)], p: { index: { type: 'int' } } },
     list_find: { sub: 'รายการ', vtypes: ['list_int', 'int'] },

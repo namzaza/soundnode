@@ -3,7 +3,7 @@
  * ฟอนต์จาก Google Fonts: ใช้สำเนาในเครื่องก่อน (ไม่ค่อยเปลี่ยน)
  * เพิ่มไฟล์ใหม่ในแอป → เพิ่มชื่อใน FILES และเปลี่ยน VERSION
  */
-const VERSION = 'soundnode-v4';
+const VERSION = 'soundnode-v5';
 const FONTS = 'soundnode-fonts';
 const FILES = [
   './', 'index.html', 'ui.html', 'manifest.webmanifest',

@@ -11,7 +11,7 @@
     desc: 'เขียนค่าลงตัวแปรกราฟ เมื่อเส้นดำเนินการมาถึง',
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
-      { key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' },
+      { key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '', port: true, anyval: true, type: 'str' },
       { key: 'value', label: 'ค่าตัวแปร', kind: 'num', def: 0, port: true, anyval: true },
       { key: 'fire', label: 'ทำให้เกิดอีเวนต์', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่'] },
     ],
@@ -24,7 +24,7 @@
     desc: 'บวกค่าเข้าตัวแปรกราฟ เช่น ตัวนับจำนวนครั้ง',
     inputs: [], outputs: [], exec: { in: true, outs: [''] },
     params: [
-      { key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' },
+      { key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '', port: true, anyval: true, type: 'str' },
       { key: 'by', label: 'เพิ่มทีละ', kind: 'num', def: 1, port: true },
     ],
     run(n, env) { n._last = env.addVar(n.pe.name, +n.pe.by); return 0; },
@@ -449,7 +449,7 @@
     readout(n) { return n._last == null ? notYet : `<b>${esc(n.pe.name)}</b> ${esc(n._last)}`; },
   };
   // กลุ่มย่อยในคลังโหนด + ประเภทข้อมูลของช่อง/จุดออก
-  const varT = (n, env) => (env && n.params.name && env.varType(n.params.name)) || 'any';
+  const varT = (n, env) => (env && !env.srcType(n, 'name') && n.params.name && env.varType(n.params.name)) || 'any';
   annotate({
     setvar: { sub: 'ตัวแปร', rebuildOn: ['name'], ptype: (n, d, env) => (d.key === 'value' ? varT(n, env) : null), p: { value: { kind: 'anyval' } } },
     addvar: { sub: 'ตัวแปร' },

@@ -166,6 +166,8 @@
   });
   function sigDefs() { try { return SH && SH.signals ? SH.signals() : localSigs; } catch (e) { return localSigs; } }
   function sigDef(name) { return name ? sigDefs().find((s) => s.name === String(name)) || null : null; }
+  // หน้าต่าง “การจัดการสัญญาณของโปรเจกต์” อยู่ที่ตัวจัดการแท็บ (js/hub.js) · name = สัญญาณที่จะเลือกไว้ให้
+  function openSignals(name) { try { const H = SH && window.parent.SN_HUB; if (H) H.open('signals', name); else toast('สร้างสัญญาณ “' + name + '” แล้ว'); } catch (e) {} }
   const nextSigName = () => { let k = 1; while (sigDef('สัญญาณ' + k)) k++; return 'สัญญาณ' + k; };
   function setSigDefs(list, renames) {
     list = list.map(normSig).filter((s) => s.name);
@@ -455,7 +457,7 @@
       vin.get(c.to).push({ key: c.tp.slice(2), from: c.from, idx: portNum(c.fp) });
       // ป้ายบอกว่าค่าในช่องนี้มาจากไหน (เหมือนภาพตัวอย่าง: “ชื่อโหนด - พอร์ต”)
       const A = state.nodes.get(c.from), B = state.nodes.get(c.to), r = B && B.rows[c.tp.slice(2)];
-      if (A && r && r._src) r._src.textContent = `${A.title} - ${(DEFS[A.type].vouts || [])[portNum(c.fp)] || ''}`;
+      if (A && r && r._src) r._src.textContent = `${shownTitle(A)} - ${(DEFS[A.type].vouts || [])[portNum(c.fp)] || ''}`;
     }
     order.forEach((n, i) => { n.ordEl.textContent = i + 1; });
     orderDirty = false;
@@ -532,8 +534,37 @@
       if (tick % 6 === 0 && n.readout && def.readout) n.readout.innerHTML = n.inactive ? '<span class="na">สาขานี้ไม่ทำงาน</span>' : def.readout(n);
     }
     runEvents();
-    if (tick % 6 === 0) syncVarsUI();
+    if (tick % 6 === 0) { syncVarsUI(); checkRefs(); }
     if (tick % 10 === 0) renderLocals();
+  }
+
+  /* ---------- ชื่อที่โหนดอ้างถึงไม่มีอยู่จริง → โหนดขึ้นสีแดงขณะกราฟทำงาน ----------
+   * ตัวแปร (เลือกเอง หรือชื่อที่ได้จากเส้นสตริง) · ตัวแปรรายการ · สัญญาณของโปรเจกต์ · รวมโหนดข้างในจุดเชื่อมผสม */
+  function refError(n, inner) {
+    const q = (s) => '“' + (String(s).length > 24 ? String(s).slice(0, 23) + '…' : s) + '”', has = (nm) => state.vars.some((v) => v.name === nm);
+    if (VAR_NODES.includes(n.type)) {
+      const wired = n.driven.has('name'), nm = wired ? String(n.pe.name ?? '') : n.params.name;
+      if (!nm && !wired) return n._ran && n.type !== 'ev_var' ? 'ยังไม่ได้เลือกตัวแปร' : null;
+      return has(nm) ? null : nm ? 'ไม่พบตัวแปร ' + q(nm) : 'ไม่พบตัวแปร (ชื่อที่ต่อเข้ามาว่าง)';
+    }
+    if (isSigNode(n)) return n.params.name && !sigDef(n.params.name) ? 'ไม่พบสัญญาณ ' + q(n.params.name) : null;
+    const L = DEFS[n.type] && DEFS[n.type].params.find((d) => d.kind === 'listsel');
+    if (L) return !n.driven.has(L.key) && n.params[L.key] && !has(n.params[L.key]) ? 'ไม่พบตัวแปร ' + q(n.params[L.key]) : null;
+    const M = n.pe._mc;
+    if (M && M.nodes && !inner) for (const o of M.nodes.values()) { const e = refError(o, true); if (e) return 'ข้างใน: ' + e; }
+    return null;
+  }
+  function checkRefs() {
+    const run = ctx.state === 'running';
+    for (const n of state.nodes.values()) {
+      const msg = run ? refError(n) : null; if (msg === (n._refErr || null) && (!msg || n.errEl.isConnected)) continue;
+      const fresh = msg && msg !== n._refErr; n._refErr = msg;
+      n.el.classList.toggle('bad', !!msg);
+      if (!msg) { if (n.errEl) n.errEl.remove(); continue; }
+      if (!n.errEl) { n.errEl = el('div', 'nerr'); n.errEl.setAttribute('role', 'alert'); }
+      n.errEl.textContent = '⚠ ' + msg; n.errEl.title = msg; n.el.appendChild(n.errEl);
+      if (fresh) log(msg, 'warn', n);
+    }
   }
 
   /* ================= เส้นดำเนินการ (exec) =================
@@ -615,7 +646,7 @@
     while ((varEvents.length || sigEvents.length) && guard++ < 400) {
       if (varEvents.length) {
         const e = varEvents.shift();
-        for (const n of state.nodes.values()) if (n.type === 'ev_var' && (!n.params.name || n.params.name === e.name)) {
+        for (const n of state.nodes.values()) if (n.type === 'ev_var' && (n.driven.has('name') ? String(n.pe.name) === e.name : !n.params.name || n.params.name === e.name)) {
           n.vout = [e.old, e.now]; n._evName = e.name; n._ran = nowMs(); fire(n, 0);
         }
       } else {
@@ -761,6 +792,7 @@
       t.addEventListener('click', (e) => { if (!e.target.closest('.ftx') && !e.target.closest('.ftin')) (SH ? SH.switchTo(d.id) : switchDoc(i)); });
       nm.addEventListener('dblclick', () => { if (on) renameDoc(i, nm); });
       t.querySelector('.ftx').addEventListener('click', (e) => { e.stopPropagation(); SH ? SH.close(d.id) : closeDoc(i); });
+      if (SH && !SH.player) t.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); const H = window.parent.SN_HUB; if (H) H.tabMenu(d.id, e.clientX, e.clientY); });
       ftList.appendChild(t);
     });
     const a = ftList.querySelector('.ftab.on'); if (a) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -857,13 +889,21 @@
     return e;
   }
 
+  /* ชื่อบนหัวโหนด: ปกติแสดงชื่อที่ผู้ใช้กำหนดเอง · ปิดได้ต่อไฟล์ (คลิกขวาที่แท็บ) เพื่อดูชื่อต้นฉบับของโหนด */
+  const showOrig = () => !!(SH && SH.get && (SH.get(DOC_ID) || {}).orig);
+  const shownTitle = (n) => (showOrig() ? DEFS[n.type].title : n.title);
+  function paintTitle(n) {
+    const h = n.el.querySelector('.nh'), def = DEFS[n.type], own = n.title !== def.title;
+    h.querySelector('.nt').textContent = shownTitle(n);
+    h.title = (own ? (showOrig() ? 'ชื่อที่กำหนดเอง: ' + n.title : 'ชื่อต้นฉบับ: ' + def.title) + '\n' : '') + def.desc + ' — ดับเบิลคลิกเพื่อเปลี่ยนชื่อ';
+  }
+  function paintTitles() { for (const n of state.nodes.values()) paintTitle(n); graphChanged(); drawWires(); }
+
   function renderNode(n) {
     const def = DEFS[n.type], cat = CATS[def.cat];
     const e = el('div', 'node' + (def.create ? '' : ' calc') + (def.exec ? ' ex' : '') + ' cat-' + def.cat);
     e.dataset.id = n.id; e.style.setProperty('--c', cat.color); e.style.setProperty('--ink', cat.ink);
     const h = el('div', 'nh', `<span class="ord"></span><span class="ic">${cat.icon}</span><span class="nt"></span><button class="nq" title="โหนดนี้คืออะไร ใช้งานอย่างไร">?</button><button class="nx" title="ลบโหนด (Delete)">×</button>`);
-    h.querySelector('.nt').textContent = n.title;
-    h.title = def.desc + ' — ดับเบิลคลิกเพื่อเปลี่ยนชื่อ';
     n.ordEl = h.querySelector('.ord');
     e.appendChild(h);
     const b = el('div', 'nb'); e.appendChild(b);
@@ -924,7 +964,8 @@
     h.querySelector('.nq').addEventListener('click', (ev) => { ev.stopPropagation(); showHelp(n); });
     h.addEventListener('dblclick', () => renameNode(n));
 
-    n.el = e; placeNode(n);
+    n.el = e; paintTitle(n); placeNode(n);
+    if (n._refErr && n.errEl) { e.classList.add('bad'); e.appendChild(n.errEl); }
     world.appendChild(e);
   }
 
@@ -1064,18 +1105,18 @@
         const add = (v, t) => { const o = el('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
         if (!cur || !defs.some((s) => s.name === cur)) add(cur || '', cur ? cur + ' (ไม่มีในโปรเจกต์)' : '— เลือกสัญญาณ —');
         defs.forEach((s) => add(s.name, '📡 ' + s.name + (s.params.length ? ` (${s.params.length})` : '')));
-        add('__new', '＋ สร้างสัญญาณใหม่…');
+        add('__new', '＋ สร้างสัญญาณใหม่');
+        if (defs.length && SH && !SH.player) add('__mgr', '⚙ จัดการสัญญาณ…');
         sel.value = cur || '';
       };
       fill(); n.refreshVars = fill;
       sel.addEventListener('change', () => {
         let v = sel.value;
+        if (v === '__mgr') { fill(); openSignals(n.params[d.key]); return; }
         if (v === '__new') {
-          const nm = (prompt('ชื่อสัญญาณใหม่ของโปรเจกต์', nextSigName()) || '').trim();
-          if (!nm) { fill(); return; }
-          if (!sigDef(nm)) { setSigDefs([...sigDefs(), { name: nm, params: [{ name: 'ค่า', type: 'num' }] }]); }
-          v = nm;
-          if (panels && !panels.left) setPanels(true, panels.right);
+          v = nextSigName();                        // สร้างทันที แล้วเปิดตัวจัดการสัญญาณให้ตั้งชื่อ/พารามิเตอร์ต่อ
+          setSigDefs([...sigDefs(), { name: v, params: [{ name: 'ค่า', type: 'num' }] }]);
+          openSignals(v);
         }
         n.params[d.key] = n.pe[d.key] = v;
         syncSigNode(n); refreshVarNodes(); save('เลือกสัญญาณ “' + v + '”');
@@ -1096,6 +1137,7 @@
           sel.value = cur;
           return;
         }
+        const isVar = d.kind === 'varselect', cur = isVar && n.driven.has(d.key) ? String(n.pe[d.key] ?? '') : n.params[d.key];   // ชื่อตัวแปรต่อเส้นสตริงได้ → แสดงชื่อที่ได้รับจริง
         let opts = d.kind === 'varselect' ? state.vars.map((x) => [x.name, x.name])
           : d.kind === 'listsel' ? state.vars.filter((x) => isListT(x.type)).map((x) => [x.name, `${x.name} (${typeName(x.type)})`])
           : d.kind === 'localselect' ? namesOf('setlocal')
@@ -1104,18 +1146,23 @@
           : d.options;
         if (d.any) opts = [['', '— ทุกตัวแปร —'], ...opts];
         sel.innerHTML = '';
-        if (dyn && !opts.some(([o]) => o === n.params[d.key])) {
-          const o = el('option'); o.value = n.params[d.key];
+        if (dyn && !opts.some(([o]) => o === cur)) {
+          const o = el('option'); o.value = cur;
           const none = d.kind === 'listsel' ? '— เลือกตัวแปรรายการ / ต่อเส้น ◆ —' : d.kind === 'sigselect' ? '— เลือกสัญญาณ —' : d.kind === 'timersel' ? '— เลือกตัวจับเวลา —' : '— เลือกตัวแปร —';
-          o.textContent = n.params[d.key] ? n.params[d.key] + ' (ยังไม่มี)' : none; sel.appendChild(o);
+          o.textContent = cur ? cur + (isVar ? ' (ไม่พบ)' : ' (ยังไม่มี)') : none; sel.appendChild(o);
         }
         opts.forEach(([val, txt]) => { const o = el('option'); o.value = val; o.textContent = txt; sel.appendChild(o); });
-        sel.value = n.params[d.key];
+        if (isVar) { const o = el('option'); o.value = '__new'; o.textContent = '＋ สร้างตัวแปรใหม่'; sel.appendChild(o); }
+        sel.value = cur;
       };
       fill();
       if (dyn) n.refreshVars = fill;
+      if (d.kind === 'varselect') n.ctl[d.key] = fill;
       if (d.kind === 'uisel') { n.ctl[d.key] = fill; n.refreshUi = fill; }
-      sel.addEventListener('change', () => setParam(n, d.key, d.kind === 'uisel' ? +sel.value || 0 : sel.value, true));
+      sel.addEventListener('change', () => {
+        if (d.kind === 'varselect' && sel.value === '__new') { const nm = newVar(); setParam(n, d.key, nm, true); focusVar(nm); return; }
+        setParam(n, d.key, d.kind === 'uisel' ? +sel.value || 0 : sel.value, true);
+      });
       r.appendChild(sel);
     } else if (d.kind === 'toggle') {
       const [on, off] = d.labels || ['เปิด', 'ปิด'];
@@ -1686,7 +1733,7 @@
 
   function renameNode(n) {
     const t = prompt('ชื่อโหนด', n.title);
-    if (t && t.trim()) { n.title = t.trim(); n.el.querySelector('.nt').textContent = n.title; graphChanged(); save('เปลี่ยนชื่อโหนด'); }
+    if (t && t.trim()) { n.title = t.trim(); paintTitle(n); graphChanged(); save('เปลี่ยนชื่อโหนด'); if (showOrig()) toast('ตั้งชื่อแล้ว — ไฟล์นี้กำลังแสดงชื่อต้นฉบับอยู่ (คลิกขวาที่แท็บเพื่อเปลี่ยน)'); }
   }
 
   function openNodeMenu(cx, cy, id) {
@@ -2561,11 +2608,21 @@ window.addEventListener('load', function () {
 
     buildPalette();
 
-    $('#addVar').addEventListener('click', () => {
-      let i = state.vars.length + 1; while (state.vars.some((v) => v.name === 'ตัวแปร' + i)) i++;
-      state.vars.push({ ...normVar({ name: 'ตัวแปร' + i, value: 1, min: 0, max: 10 }), _open: true });
-      renderVars(); graphChanged(); save('เพิ่มตัวแปร');
-    });
+    $('#addVar').addEventListener('click', () => focusVar(newVar()));
+  }
+  // สร้างตัวแปรใหม่ทันทีด้วยชื่อที่ยังไม่ซ้ำ → คืนชื่อ (ใช้ทั้งปุ่ม + ในหน้าต่าง และ “＋ สร้างตัวแปรใหม่” ในโหนด)
+  function newVar() {
+    let i = state.vars.length + 1; while (state.vars.some((v) => v.name === 'ตัวแปร' + i)) i++;
+    const name = 'ตัวแปร' + i;
+    state.vars.push({ ...normVar({ name, value: 1, min: 0, max: 10 }), _open: true });
+    renderVars(); graphChanged(); save('เพิ่มตัวแปร');
+    return name;
+  }
+  // เปิดหน้าต่างตัวแปร เลื่อนไปที่ตัวแปรนี้ พร้อมพิมพ์เปลี่ยนชื่อ
+  function focusVar(name) {
+    showVars(true);
+    const k = state.vars.findIndex((v) => v.name === name), r = document.querySelectorAll('#vars .var')[k]; if (!r) return;
+    r.scrollIntoView({ block: 'nearest' }); const i = r.querySelector('.vn'); i.focus(); i.select();
   }
 
   /* ---------- ตัวแปรระดับกราฟ ----------
@@ -3283,7 +3340,7 @@ window.addEventListener('load', function () {
   try { if (localStorage.getItem('soundnode.varwin') === '1' && !(SH && SH.player)) showVars(true); } catch (e) {}
 
   window.SoundNode = {
-    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, showVars, setRightTab, exportFile, saveProject, saveUi, openPicker, toast, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
+    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, showVars, paintTitles, setRightTab, exportFile, saveProject, saveUi, openPicker, toast, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
     docId: DOC_ID, serialize: () => serialize(),
     keyEvent: (type, k) => { if (!closed) env.emit(type, k); },   // แอปที่ส่งออก: ส่งแป้นพิมพ์จากหน้าหลักเข้ากราฟ
     onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },

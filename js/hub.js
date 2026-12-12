@@ -88,6 +88,36 @@
     box.appendChild(m); m.querySelector('button:not(:disabled)').focus({ focusVisible: false });
   }
 
+  /* ---------- คลิกขวาที่แท็บไฟล์ ---------- */
+  // สลับไปแท็บนี้ก่อน (โหลดถ้ายังไม่ได้เปิด) แล้วจึงสั่งงานตัวแก้ไขของแท็บนั้น
+  function withApp(id, fn) {
+    if (SH.current().id !== id) SH.switchTo(id);
+    let k = 0; (function go() { const c = SH.current(); if (c.id !== id) return; if (c.app && c.app.exportFile && c.win.document.querySelector('.ftab.on .ftn')) fn(c); else if (k++ < 80) setTimeout(go, 50); })();
+  }
+  function tabMenu(id, x, y) {
+    const d = SH.get(id); if (!d) return;
+    const kind = d.kind || 'graph', box = layer('hubmenu'), m = el('div', 'hubm hubtab'); m.setAttribute('role', 'menu');
+    m.appendChild(el('div', 'hubt', esc(d.name)));
+    const item = (text, hint, fn, cls) => { const b = el('button', cls || '', `<i></i><span>${esc(text)}</span>${hint ? `<kbd>${hint}</kbd>` : ''}`); b.setAttribute('role', 'menuitem'); b.addEventListener('click', () => { close(); fn(); }); m.appendChild(b); };
+    const sep = () => m.appendChild(el('hr'));
+    if (kind !== 'ui') {                              // ติ๊ก = ชื่อที่กำหนดเองเสมอ · ไม่ติ๊ก = ชื่อต้นฉบับ
+      const b = el('button', 'hubck', '<i></i><span>แสดงชื่อที่กำหนดเองของโหนดกราฟเสมอ</span>');
+      b.setAttribute('role', 'menuitemcheckbox'); b.title = 'ไม่ติ๊ก = แสดงชื่อต้นฉบับของโหนด (ชื่อที่ตั้งไว้ไม่หาย)';
+      const paint = () => { const on = !SH.get(id).orig; b.setAttribute('aria-checked', on); b.firstChild.textContent = on ? '✓' : ''; };
+      b.addEventListener('click', () => { SH.setOrig(id, !SH.get(id).orig); paint(); }); paint(); m.appendChild(b); sep();
+    }
+    item('เปลี่ยนชื่อแท็บ', '', () => withApp(id, (c) => c.win.document.querySelector('.ftab.on .ftn').dispatchEvent(new c.win.MouseEvent('dblclick', { bubbles: true }))));
+    if (kind === 'graph') item('ทำสำเนาเป็นแท็บใหม่', '', () => SH.duplicate(id));
+    item('บันทึกไฟล์', 'Ctrl+S', () => withApp(id, (c) => c.app.exportFile()));
+    item('บันทึกเป็นไฟล์ใหม่…', '', () => withApp(id, (c) => c.app.exportFile(true)));
+    sep();
+    item('ปิดแท็บ', '', () => SH.close(id));
+    const others = SH.tabs().filter((t) => t.id !== id);
+    if (others.length) item('ปิดแท็บอื่นทั้งหมด', '', () => { if (SH.current().id !== id) SH.switchTo(id); others.forEach((t) => SH.close(t.id)); }, 'red');
+    box.appendChild(m);
+    m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - m.offsetHeight - 6)) + 'px';
+  }
+
   /* ================= โครงหน้าต่าง ================= */
   function frame(cls, icon, title) {
     const box = layer('hubdim'), w = el('div', 'hubw ' + cls); w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', title);
@@ -376,6 +406,8 @@
     const i = el('input'); i.type = 'file'; i.accept = F.ACCEPT; i.addEventListener('change', () => { if (i.files[0]) importBlob(i.files[0]); }); i.click();
   }
 
-  function open(v) { if (v === 'signals') viewSignals(); else if (v === 'lib') viewLib(); else viewIO(v === 'import' ? 'import' : 'export'); }
-  window.SN_HUB = { menu, open, close, importFile, touch: () => { if (view) view.draw(); } };
+  function open(v, name) {
+    if (v === 'signals') { if (name) { sigS.cur = name; sigS.q = ''; } viewSignals(); const i = name && ov.querySelector('.hname'); if (i) { i.focus(); i.select(); } }
+    else if (v === 'lib') viewLib(); else viewIO(v === 'import' ? 'import' : 'export'); }
+  window.SN_HUB = { menu, tabMenu, open, close, importFile, touch: () => { if (view) view.draw(); } };
 })();

@@ -72,6 +72,7 @@
         inp.addEventListener('blur', () => done(true));
       });
       t.querySelector('.ftx').addEventListener('click', (e) => { e.stopPropagation(); SH.close(d.id); });
+      t.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); const H = window.parent.SN_HUB; if (H) H.tabMenu(d.id, e.clientX, e.clientY); });
       ftList.appendChild(t);
     });
   }

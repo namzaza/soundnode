@@ -24,7 +24,7 @@
   /* ---------- โหลดแท็บที่เปิดค้างไว้ (ย้ายข้อมูลจากรุ่นก่อนให้อัตโนมัติ) ---------- */
   const saved = ls.get(TABS_KEY);
   if (saved && Array.isArray(saved.list) && saved.list.length) {
-    S.list = saved.list.map((d) => ({ id: d.id, kind: d.kind === 'ui' || d.kind === 'macro' ? d.kind : 'graph', name: d.name || 'ไฟล์', named: !!d.named, ...(d.kind === 'macro' ? { mid: d.mid } : {}) }));
+    S.list = saved.list.map((d) => ({ id: d.id, kind: d.kind === 'ui' || d.kind === 'macro' ? d.kind : 'graph', name: d.name || 'ไฟล์', named: !!d.named, ...(d.orig ? { orig: true } : {}), ...(d.kind === 'macro' ? { mid: d.mid } : {}) }));   // orig = แสดงชื่อต้นฉบับของโหนดแทนชื่อที่กำหนดเอง
     S.cur = saved.cur; if (saved.project) S.project = saved.project;
     if (Array.isArray(saved.signals)) S.signals = saved.signals;
     if (Array.isArray(saved.macros)) S.macros = saved.macros;
@@ -286,6 +286,12 @@
       const f = S.frames.get(id); if (f) f.title = name;
       persist(); renderAll();
     },
+    setOrig(id, on) {                                 // สลับชื่อโหนดบนแท็บนี้: ชื่อที่กำหนดเอง ↔ ชื่อต้นฉบับ
+      const d = byId(id); if (!d) return;
+      if (on) d.orig = true; else delete d.orig;
+      persist(); try { const a = app(id); a && a.paintTitles && a.paintTitles(); } catch (e) {}
+    },
+    duplicate(id) { const d = byId(id); if (!d || (d.kind || 'graph') !== 'graph') return null; const n = window.SN_SHELL.newDoc(d.name + ' (สำเนา)', copy(dataOf(d))); if (d.orig) window.SN_SHELL.setOrig(n, true); return n; },
     close(id, force) {
       const d = byId(id); if (!d) return;
       let dirty = false; try { const a = app(id); dirty = !force && d.kind !== 'macro' && !!(a && a.isDirty && a.isDirty()); } catch (e) {}
@@ -293,7 +299,7 @@
       const i = S.list.indexOf(d);
       // ปิดในรอบถัดไป: ปุ่ม × อยู่ในกรอบที่กำลังจะถูกลบ
       setTimeout(() => {
-        shut(id); ls.del(DOC(id)); keys().del('doc:' + id); S.list.splice(i, 1);
+        shut(id); ls.del(DOC(id)); keys().del('doc:' + id); S.list.splice(S.list.indexOf(d), 1);   // หาตำแหน่งใหม่: อาจปิดหลายแท็บพร้อมกัน
         if (d.kind === 'ui') { UI.doc = null; UI.rt = null; uiNotify('doc'); }
         if (!S.list.length) { window.SN_SHELL.newDoc(); return; }
         if (id === S.cur) show(S.list[Math.min(i, S.list.length - 1)].id); else { persist(); renderAll(); }
@@ -310,13 +316,14 @@
       for (const id of S.frames.keys()) { try { const a = app(id); a && a.markClean && a.markClean(); } catch (e) {} }
       persist(); renderAll();
       return { ...r, file: r.name, files: proj.files.length, audio: Object.keys(proj.audio).length };
-    },    // รวบรวมทั้งโปรเจกต์ (ทุกแท็บ + ไฟล์เสียงที่กราฟอ้างถึง) — ใช้ทั้งบันทึกโปรเจกต์และส่งออกเป็นแอป
+    },
+    // รวบรวมทั้งโปรเจกต์ (ทุกแท็บ + ไฟล์เสียงที่กราฟอ้างถึง) — ใช้ทั้งบันทึกโปรเจกต์และส่งออกเป็นแอป
     async collect(clean) {
       const nm = S.project;
       const files = S.list.filter((d) => d.kind !== 'macro').map((d) => {
         let data = null;
         try { const a = app(d.id); if (a && a.serialize) { data = a.serialize(); if (clean && a.markClean) a.markClean(); } } catch (e) {}
-        return { name: d.name, named: d.named, kind: d.kind || 'graph', data: data || ls.get(DOC(d.id)) || (d.kind === 'ui' ? UIK.blankDoc() : BLANK()) };
+        return { name: d.name, named: d.named, ...(d.orig ? { orig: true } : {}), kind: d.kind || 'graph', data: data || ls.get(DOC(d.id)) || (d.kind === 'ui' ? UIK.blankDoc() : BLANK()) };
       });
       const audio = await audioFor(JSON.stringify([files, S.macros]));
       return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: Math.max(0, S.list.filter((d) => d.kind !== 'macro').findIndex((d) => d.id === S.cur)), signals: S.signals, macros: S.macros, folders: S.folders, files, audio };
@@ -443,7 +450,7 @@
         S.list = p.files.map((f, i) => {
           const id = newId() + i, ui = f.kind === 'ui' || !!(f.data && f.data.kind === 'ui');
           ls.set(DOC(id), ui ? UIK.normDoc(f.data) : f.data && Array.isArray(f.data.nodes) ? f.data : BLANK());
-          return { id, kind: ui ? 'ui' : 'graph', name: f.name || 'ไฟล์ ' + (i + 1), named: f.named !== false }; });
+          return { id, kind: ui ? 'ui' : 'graph', name: f.name || 'ไฟล์ ' + (i + 1), named: f.named !== false, ...(f.orig ? { orig: true } : {}) }; });
         S.project = p.name || S.project;
         S.signals = Array.isArray(p.signals) ? p.signals : [];   // ไฟล์ในโปรเจกต์จะเพิ่มนิยามที่ขาดเองตอนเปิด
         S.macros = Array.isArray(p.macros) ? p.macros : [];
