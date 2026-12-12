@@ -8,7 +8,7 @@
   /* ---------------- ค้นหาจุดเชื่อม (สีน้ำเงินอมม่วง) ---------------- */
   DEFS.getvar = {
     title: 'รับตัวแปรโหนดกราฟ', cat: 'query',
-    desc: 'อ่านค่าตัวแปรกราฟ (แผงซ้าย)',
+    desc: 'อ่านค่าตัวแปรกราฟ (เมนู ☰ → การจัดการตัวแปร)',
     inputs: [], outputs: [], vouts: ['ค่าตัวแปร'],
     params: [{ key: 'name', label: 'ชื่อตัวแปร', kind: 'varselect', def: '' }],
     compute(n, t, env) { const v = env.vars().find((x) => x.name === n.pe.name); return [v ? (Array.isArray(v.value) ? v.value : +v.value) : null]; },

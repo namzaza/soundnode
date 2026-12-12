@@ -391,7 +391,7 @@
     plabel: sigParamLabel,
     run(n, env) {
       const s = env.sigDef(n.pe.name);
-      if (!s) { n._err = n.pe.name ? `ไม่มีสัญญาณ “${n.pe.name}” ในโปรเจกต์` : 'ยังไม่ได้เลือกสัญญาณ'; env.log(`${n.title}: ${n._err} — สร้างที่แผงซ้าย “สัญญาณของโปรเจกต์”`, 'warn', n); return 0; }
+      if (!s) { n._err = n.pe.name ? `ไม่มีสัญญาณ “${n.pe.name}” ในโปรเจกต์` : 'ยังไม่ได้เลือกสัญญาณ'; env.log(`${n.title}: ${n._err} — สร้างที่เมนู ☰ → การจัดการสัญญาณของโปรเจกต์`, 'warn', n); return 0; }
       const vals = s.params.map((p, i) => sigCoerce(n.pe['p' + i], p.type));
       const reached = env.signal(s.name, vals);
       n._err = null; n._last = vals; n._sent = (n._sent || 0) + 1; n._files = reached;

@@ -90,7 +90,7 @@
 
   /* ---------- รายการ (list) ----------
    * ช่อง “รายการ” รับได้ทั้งชื่อตัวแปรรายการ (เลือกในโหนด) หรือค่ารายการที่ส่งมาตามเส้น ◆
-   * การแก้รายการเป็นแบบคัดลอกแล้วเขียนทับ → ตัวแปรเกิดอีเวนต์ “เปลี่ยนแปลง” และแผงซ้ายอัปเดต
+   * การแก้รายการเป็นแบบคัดลอกแล้วเขียนทับ → ตัวแปรเกิดอีเวนต์ “เปลี่ยนแปลง” และหน้าต่างตัวแปรอัปเดต
    */
   function listRef(ref) {
     if (Array.isArray(ref)) {
@@ -166,6 +166,7 @@
   });
   function sigDefs() { try { return SH && SH.signals ? SH.signals() : localSigs; } catch (e) { return localSigs; } }
   function sigDef(name) { return name ? sigDefs().find((s) => s.name === String(name)) || null : null; }
+  const nextSigName = () => { let k = 1; while (sigDef('สัญญาณ' + k)) k++; return 'สัญญาณ' + k; };
   function setSigDefs(list, renames) {
     list = list.map(normSig).filter((s) => s.name);
     if (SH && SH.setSignals) SH.setSignals(list, renames || null);
@@ -195,7 +196,6 @@
       if (renames && renames[n.params.name] != null) { n.params.name = n.pe.name = renames[n.params.name]; }
       const before = n.params.count; syncSigNode(n); touched = touched || before !== n.params.count || !!renames;
     }
-    renderSignals();
     if (touched) save('ปรับสัญญาณของโปรเจกต์');
   }
 
@@ -235,7 +235,7 @@
       }
     }
   }
-  // ผู้ใช้ปรับค่าตัวแปรเองที่แผงซ้าย → เกิดอีเวนต์ “ตัวแปรเปลี่ยน” ด้วย
+  // ผู้ใช้ปรับค่าตัวแปรเองที่หน้าต่างตัวแปร → เกิดอีเวนต์ “ตัวแปรเปลี่ยน” ด้วย
   function userSetVar(v, x) {
     const old = v.value; v.value = x;
     if (old !== x) varEvents.push({ name: v.name, old, now: x });
@@ -1071,9 +1071,9 @@
       sel.addEventListener('change', () => {
         let v = sel.value;
         if (v === '__new') {
-          const nm = (prompt('ชื่อสัญญาณใหม่ของโปรเจกต์', newSigName()) || '').trim();
+          const nm = (prompt('ชื่อสัญญาณใหม่ของโปรเจกต์', nextSigName()) || '').trim();
           if (!nm) { fill(); return; }
-          if (!sigDef(nm)) { sigOpen.add(nm); setSigDefs([...sigDefs(), { name: nm, params: [{ name: 'ค่า', type: 'num' }] }]); }
+          if (!sigDef(nm)) { setSigDefs([...sigDefs(), { name: nm, params: [{ name: 'ค่า', type: 'num' }] }]); }
           v = nm;
           if (panels && !panels.left) setPanels(true, panels.right);
         }
@@ -1271,7 +1271,7 @@
   function setRightTab(t) {
     rightTab = t;
     document.querySelectorAll('.rtabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
-    $('#info').hidden = t !== 'info'; $('#logPane').hidden = t !== 'log';
+    $('#info').hidden = t !== 'info'; $('#logPane').hidden = t !== 'log'; $('#monPane').hidden = t !== 'mon';
     $('[data-a="log"]').classList.toggle('on', t === 'log');
     if (t === 'log') { logUnread = 0; $('#logBadge').hidden = true; logList.scrollTop = logList.scrollHeight; }
   }
@@ -1279,15 +1279,9 @@
   $('#logClear').addEventListener('click', clearLog);
   $('#logFilter').addEventListener('change', (e) => { logList.dataset.f = e.target.value; });
 
-  /* ================= จอภาพสดในแท็บบันทึก: สะท้อนภาพจากโหนดสเปกตรัม/ออสซิลโลสโคป/มาตรวัด ================= */
+  /* ================= แท็บจอภาพสด: สะท้อนภาพจากโหนดสเปกตรัม/ออสซิลโลสโคป/มาตรวัด ================= */
   const monList = $('#monList'), monItems = new Map();   // id → { n, cv, g, ro }
   const MON_ORDER = { fft: 0, scope: 1, meter: 2, response: 3, watch: 4 };
-  let monOpen = (() => { try { return localStorage.getItem('soundnode.mon') !== '0'; } catch (e) { return true; } })();
-  $('#monitor').classList.toggle('closed', !monOpen);
-  $('#monHead').addEventListener('click', () => {
-    monOpen = !monOpen; $('#monitor').classList.toggle('closed', !monOpen);
-    try { localStorage.setItem('soundnode.mon', monOpen ? '1' : '0'); } catch (e) {}
-  });
   function syncMonitor() {
     const want = [...state.nodes.values()].filter((n) => n.view)
       .sort((a, b) => (MON_ORDER[DEFS[a.type].view] ?? 9) - (MON_ORDER[DEFS[b.type].view] ?? 9) || a.y - b.y);
@@ -1308,12 +1302,12 @@
       it.append(hd, cv, ro); monList.appendChild(it);
       monItems.set(n.id, { n, cv, g: cv.getContext('2d'), ro, t });
     });
-    $('#monCount').textContent = want.length ? want.length + ' จอ' : '';
+    $('#monCount').textContent = want.length || '';
     if (!want.length) monList.innerHTML = '<div class="monempty">ยังไม่มีโหนดสเปกตรัม ออสซิลโลสโคป หรือมาตรวัดในกราฟ — เพิ่มจากหมวด “วิเคราะห์” แล้วภาพจะแสดงที่นี่</div>';
   }
   function drawMonitor(tick) {
     if (tick % 30 === 1) syncMonitor();
-    if (!monOpen || rightTab !== 'log' || !panels.right) return;
+    if (rightTab !== 'mon' || !panels.right) return;
     for (const m of monItems.values()) {
       m.g.clearRect(0, 0, m.cv.width, m.cv.height);
       m.g.drawImage(m.n.view.cv, 0, 0);
@@ -1978,6 +1972,7 @@
       else if (k === 'd') { e.preventDefault(); duplicateSel(); }
       else if (k === 's' && e.shiftKey) { e.preventDefault(); saveProject(); }
       else if (k === 's') { e.preventDefault(); exportFile(); }
+      else if (k === 'o') { e.preventDefault(); openPicker(); }
       else if (k === 'f') { e.preventDefault(); openFind(); }
       return;
     }
@@ -1999,6 +1994,7 @@
     else if (e.key === '\\') toggleFull();
     else if (k === 'r') (rec.on ? stopRec() : startRec());
     else if (k === 'p') openReport();
+    else if (k === 'v') showVars(varWin.hidden);
     else if (e.key === 'Escape') { closeMenu(); closePop(); closeHelp(); selectOnly(null); }
     else if (e.key === ' ') { e.preventDefault(); togglePower(); }
     else if (/^[0-9]$/.test(e.key)) { const P = PRESETS[e.key === '0' ? 9 : +e.key - 1]; if (P) applyPreset(P.id); }
@@ -2076,7 +2072,6 @@
     panels.left = left; panels.right = right;
     document.body.classList.toggle('noleft', !left);
     document.body.classList.toggle('noright', !right);
-    $('[data-a="vars"]').classList.toggle('on', left);
     $('[data-a="right"]').classList.toggle('on', right);
     $('[data-a="full"]').classList.toggle('on', !left && !right);
     $('#edgeL').title = (left ? 'ซ่อน' : 'แสดง') + 'แผงซ้าย ( [ )'; $('#edgeR').title = (right ? 'ซ่อน' : 'แสดง') + 'แผงขวา ( ] )';
@@ -2097,11 +2092,28 @@
     $('[data-a="redo"]').disabled = hist.idx >= hist.list.length - 1;
     $('[data-a="save"]').classList.toggle('dirty', !!cleanSnap && snapNow() !== cleanSnap);
   }
-  async function exportFile() {                    // ไฟล์การทดลอง .snode (เลขฐานสองแบบบีบอัด — ดู js/snfile.js)
-    const fname = await window.SN_FILE.save(serialize(), 'graph', docName() || `soundnode-${state.preset || 'lab'}`);
-    markClean(); toast('บันทึกเป็นไฟล์ ' + fname + ' แล้ว'); log('บันทึกเป็นไฟล์ ' + fname, 'sys');
+  /* บันทึกเป็นไฟล์: Ctrl+S = ทับไฟล์เดิมของแท็บนี้ (ครั้งแรกเลือกที่เก็บ) · as = บันทึกเป็นไฟล์ใหม่ — ดู saveTo ใน js/snfile.js */
+  let saving = false;
+  async function exportFile(as) {
+    if (saving) return; saving = true;
+    try {
+      flushPendingSave();
+      const F = window.SN_FILE;
+      const r = MACRO && SH && SH.buildPack           // แท็บตัวจัดการจุดเชื่อม → ชุดส่งออก (จุดเชื่อมผสมนี้ + สิ่งที่มันใช้)
+        ? await F.saveTo(() => SH.buildPack({ files: [], macros: [MACRO], signals: [] }, docName()), 'pack', docName(), 'mac:' + MACRO, { as })
+        : await F.saveTo(() => serialize(), 'graph', docName() || `soundnode-${state.preset || 'lab'}`, 'doc:' + (DOC_ID || 'single'), { as });
+      if (!r) return;                                  // ผู้ใช้กดยกเลิก
+      markClean();
+      if (r.how === 'new' && SH && !MACRO) SH.rename(DOC_ID, F.baseOf(r.name), true);
+      toast(F.howText(r)); log(F.howText(r), 'sys');
+    } catch (e) { toast('บันทึกไม่สำเร็จ: ' + (e && e.message || e)); log('บันทึกไม่สำเร็จ: ' + (e && e.message || e), 'error'); }
+    finally { saving = false; }
   }
-
+  // เปิดไฟล์ด้วยหน้าต่างของระบบ (จำไฟล์ไว้ให้บันทึกทับได้) · เบราว์เซอร์ที่ไม่รองรับใช้ <input type=file>
+  async function openPicker() {
+    try { const r = await window.SN_FILE.pick(); if (r === undefined) $('#fileIn').click(); else if (r) openSnFile(r.file, r.handle); }
+    catch (e) { $('#fileIn').click(); }
+  }
   /* =====================================================================
    *  ส่งออก: อัดเสียง WAV · ภาพกราฟ PNG · รายงานการทดลอง (พิมพ์/บันทึก PDF)
    * ===================================================================== */
@@ -2459,7 +2471,7 @@ window.addEventListener('load', function () {
       if (state.sel.size) item('🖼', `เฉพาะ ${state.sel.size} โหนดที่เลือก PNG`, '', () => exportPng([...state.sel]), '#7f9cff');
       if ([...state.nodes.values()].some((n) => n.view)) item('📈', 'ภาพจอวิเคราะห์ PNG', '', exportScopes, '#8ea3bb');
       item('📄', 'รายงานการทดลอง (PDF)', 'P', openReport, '#a6d34a');
-      item('💾', 'ไฟล์การทดลอง .snode', 'Ctrl+S', exportFile, '#9a9aa6');
+      item('💾', 'ไฟล์การทดลอง .snode', 'Ctrl+S', () => exportFile(), '#9a9aa6');
       p.appendChild(list);
     });
   }
@@ -2472,7 +2484,7 @@ window.addEventListener('load', function () {
       const r = canvas.getBoundingClientRect(), c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
       const n = addNode('note', c.x - 105, c.y - 50); if (n) selectOnly(n.id);
     } else if (a === 'find') openFind();
-    else if (a === 'vars') setPanels(!panels.left, panels.right);
+    else if (a === 'vars') showVars(varWin.hidden);
     else if (a === 'right') setPanels(panels.left, !panels.right);
     else if (a === 'export') openExport(b);
     else if (a === 'full') toggleFull();
@@ -2484,18 +2496,21 @@ window.addEventListener('load', function () {
     else if (a === 'undo') undo();
     else if (a === 'redo') redo();
     else if (a === 'save') exportFile();
-    else if (a === 'open') $('#fileIn').click();
+    else if (a === 'open') openPicker();
     else if (a === 'proj') openProject(b);
   });
 
   /* ---------- โปรเจกต์: ทุกแท็บ + ไฟล์เสียงที่ใช้ ในไฟล์ .snproj ไฟล์เดียว ---------- */
-  async function saveProject() {
+  async function saveProject(as) {
     if (!SH) { toast('บันทึกโปรเจกต์ได้เมื่อเปิดผ่าน index.html (มีแถบแท็บ)'); return; }
-    const r = await SH.saveProject(); if (!r) return;
-    toast(`บันทึกโปรเจกต์ ${r.file} แล้ว (${r.files} ไฟล์${r.audio ? ` · ไฟล์เสียง ${r.audio} ไฟล์` : ''})`);
-    log(`บันทึกโปรเจกต์ ${r.file}: ${r.files} ไฟล์, ไฟล์เสียง ${r.audio} ไฟล์`, 'sys');
+    let r; try { r = await SH.saveProject(as); } catch (e) { toast('บันทึกโปรเจกต์ไม่สำเร็จ: ' + (e && e.message || e)); return; }
+    if (!r) return;
+    const msg = `โปรเจกต์: ${window.SN_FILE.howText(r)} (${r.files} ไฟล์${r.audio ? ` · ไฟล์เสียง ${r.audio} ไฟล์` : ''})`;
+    toast(msg); log(msg, 'sys');
   }
-  function openProject(btn) {
+  async function saveUi(as) {
+    try { const r = await SH.exportUi(as); if (r) { toast(window.SN_FILE.howText(r)); log(window.SN_FILE.howText(r), 'sys'); } } catch (e) { toast('บันทึกไฟล์ UI ไม่สำเร็จ: ' + (e && e.message || e)); }
+  }  function openProject(btn) {
     openPop(btn, (p) => {
       p.appendChild(el('div', 'ptitle', SH ? 'โปรเจกต์ “' + esc(SH.project) + '” · ' + SH.tabs().length + ' แท็บ' : 'โปรเจกต์'));
       const list = el('div', 'plist');
@@ -2504,17 +2519,19 @@ window.addEventListener('load', function () {
         bt.append(el('span', 'xi', icon), document.createTextNode(text)); if (hint) bt.appendChild(el('kbd', '', hint));
         bt.addEventListener('click', () => { closePop(); fn(); }); list.appendChild(bt);
       };
-      item('🗂', 'บันทึกโปรเจกต์ (ทุกแท็บ + ไฟล์เสียง)', 'Ctrl+Shift+S', saveProject, '#3ddc84');
-      item('📂', 'เปิดไฟล์ .snproj / .snode / .snui', '', () => $('#fileIn').click(), '#7f9cff');
-      item('💾', 'บันทึกเฉพาะไฟล์นี้ .snode', 'Ctrl+S', exportFile, '#9a9aa6');
-      if (SH && SH.uiDoc && SH.uiDoc()) item('▣', 'บันทึกเฉพาะไฟล์ UI .snui', '', () => SH.exportUi(), '#3d73e8');
+      item('🗂', 'บันทึกโปรเจกต์ (ทุกแท็บ + ไฟล์เสียง)', 'Ctrl+Shift+S', () => saveProject(), '#3ddc84');
+      item('🗂', 'บันทึกโปรเจกต์เป็นไฟล์ใหม่…', '', () => saveProject(true), '#3ddc84');
+      item('📂', 'เปิดไฟล์ .snproj / .snode / .snui', 'Ctrl+O', openPicker, '#7f9cff');
+      item('💾', 'บันทึกเฉพาะไฟล์นี้ .snode', 'Ctrl+S', () => exportFile(), '#9a9aa6');
+      item('💾', 'บันทึกไฟล์นี้เป็นไฟล์ใหม่…', '', () => exportFile(true), '#9a9aa6');
+      if (SH && SH.uiDoc && SH.uiDoc()) item('▣', 'บันทึกเฉพาะไฟล์ UI .snui', '', () => saveUi(), '#3d73e8');
       if (SH && SH.testApp) item('🧪', 'ทดสอบแบบแอป (เปิดแท็บใหม่ เห็นเฉพาะจอ UI)', '', () => { flushSave(); SH.testApp(); }, '#f0c27a');
       if (SH && SH.exportApp) item('📦', 'ส่งออกเป็นแอป (.html — เห็นเฉพาะจอ UI)', '', () => SH.exportApp(), '#e0a24e');
       p.appendChild(list);
     });
   }
 
-  /* ================= แผงซ้าย: การทดลอง + ตัวแปร + โหนด ================= */
+  /* ================= แผงซ้าย: การทดลอง + โหนด ================= */
   function buildLeft() {
     // การทดลองแบ่งเป็นหมวด พับเก็บได้ (จำหมวดที่เปิดไว้)
     const pl = $('#presets');
@@ -2552,7 +2569,7 @@ window.addEventListener('load', function () {
   }
 
   /* ---------- ตัวแปรระดับกราฟ ----------
-   * ใช้ร่วมกันทั้งกราฟ ปรับมือได้ที่แผงซ้าย บันทึกลงไฟล์
+   * ใช้ร่วมกันทั้งกราฟ ปรับมือได้ที่หน้าต่างตัวแปร บันทึกลงไฟล์
    * โหมดตั้งค่า ⚙: ชนิด (ตัวเลข / จำนวนเต็ม / จริง-เท็จ), ช่วง, ขั้น, หน่วย, คำอธิบาย
    */
   const VAR_TYPES = ['num', 'int', 'bool', 'str', 'list_num', 'list_int', 'list_str', 'list_file'].map((t) => [t, TYPES[t].name]);
@@ -2588,6 +2605,7 @@ window.addEventListener('load', function () {
   const varUI = new Map();
   function renderVars() {
     const box = $('#vars'); box.innerHTML = ''; varUI.clear();
+    $('#varCount').textContent = state.vars.length ? state.vars.length + ' ตัว' : '';
     if (!state.vars.length) box.appendChild(el('div', 'vempty', 'ยังไม่มีตัวแปร — กด + เพื่อสร้าง แล้วใช้โหนด “รับตัวแปรโหนดกราฟ” อ่านค่า หรือ “ตั้งค่าตัวแปรโหนดกราฟ” เขียนค่า'));
     state.vars.forEach((v, idx) => {
       const r = el('div', 'var' + (v._open ? ' open' : ''));
@@ -2703,63 +2721,23 @@ window.addEventListener('load', function () {
     });
     refreshVarNodes();
   }
-  /* ---------- แผงสัญญาณของโปรเจกต์: สร้างสัญญาณ ตั้งชื่อ ชื่อพารามิเตอร์ และประเภทพารามิเตอร์ ---------- */
-  const sigOpen = new Set();
-  function newSigName() { let k = 1; while (sigDef('สัญญาณ' + k)) k++; return 'สัญญาณ' + k; }
-  function renderSignals() {
-    const box = $('#sigs'); if (!box || closed) return;
-    const list = sigDefs().map((s) => JSON.parse(JSON.stringify(s)));
-    const commit = (renames, label) => { setSigDefs(list, renames); if (label) log(label, 'sys'); };
-    box.innerHTML = '';
-    if (!list.length) { box.appendChild(el('div', 'vempty', 'ยังไม่มีสัญญาณ — กด + สร้าง แล้วใช้โหนด “ส่งสัญญาณ” และ “เมื่อได้รับสัญญาณ” (ใช้ได้ทุกไฟล์ในโปรเจกต์)')); return; }
-    list.forEach((s, si) => {
-      const used = [...state.nodes.values()].filter((n) => isSigNode(n) && n.params.name === s.name).length;
-      const card = el('div', 'sigc' + (sigOpen.has(s.name) ? ' open' : ''));
-      card.innerHTML = `<div class="sr1"><button class="sarr" title="แสดง/ซ่อนพารามิเตอร์"></button><input class="sn" spellcheck="false" title="ชื่อสัญญาณ"><span class="sc"></span><button class="sx" title="ลบสัญญาณ">×</button></div><div class="sbody"></div>`;
-      const q = (x) => card.querySelector(x), sn = q('.sn'), body = q('.sbody');
-      sn.value = s.name;
-      q('.sc').textContent = `${s.params.length} พารามิเตอร์${used ? ' · ใช้ ' + used + ' โหนด' : ''}`;
-      q('.sc').title = s.params.map((p) => `${p.name} : ${(SIGT.find((t) => t[0] === p.type) || ['', p.type])[1]}`).join('\n') || 'ไม่มีพารามิเตอร์';
-      const toggle = () => { if (sigOpen.has(s.name)) sigOpen.delete(s.name); else sigOpen.add(s.name); card.classList.toggle('open'); };
-      q('.sarr').addEventListener('click', toggle);
-      q('.sc').addEventListener('click', toggle);
-      sn.addEventListener('change', () => {
-        const nm = sn.value.trim();
-        if (!nm || list.some((o, j) => j !== si && o.name === nm)) { toast('ชื่อสัญญาณว่างหรือซ้ำ'); sn.value = s.name; return; }
-        const old = s.name; s.name = nm; if (sigOpen.delete(old)) sigOpen.add(nm);
-        commit({ [old]: nm }, `เปลี่ยนชื่อสัญญาณ “${old}” เป็น “${nm}”`);
-      });
-      q('.sx').addEventListener('click', () => {
-        if (used && !confirm(`สัญญาณ “${s.name}” ใช้อยู่ ${used} โหนดในไฟล์นี้ (อาจมีในไฟล์อื่นด้วย) — ลบเลยไหม?`)) return;
-        list.splice(si, 1); commit(null, `ลบสัญญาณ “${s.name}”`);
-      });
-      // พารามิเตอร์: ชื่อ + ประเภท
-      s.params.forEach((p, pi) => {
-        const r = el('div', 'sp');
-        r.innerHTML = `<span class="si">${pi + 1}</span><input class="spn" spellcheck="false" title="ชื่อพารามิเตอร์"><select class="dd spt" title="ประเภทพารามิเตอร์">${SIGT.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select><button class="spx" title="ลบพารามิเตอร์">×</button>`;
-        const pn = r.querySelector('.spn'), pt = r.querySelector('.spt');
-        pn.value = p.name; pt.value = p.type;
-        pn.addEventListener('change', () => { p.name = pn.value.trim() || 'ค่า'; commit(); });
-        pt.addEventListener('change', () => { p.type = pt.value; commit(); });
-        r.querySelector('.spx').addEventListener('click', () => { s.params.splice(pi, 1); commit(); });
-        body.appendChild(r);
-      });
-      const add = el('button', 'spadd', '+ เพิ่มพารามิเตอร์');
-      add.disabled = s.params.length >= 8;
-      add.addEventListener('click', () => { s.params.push({ name: 'ค่า' + (s.params.length + 1), type: 'num' }); sigOpen.add(s.name); commit(); });
-      body.appendChild(add);
-      card.querySelectorAll('input').forEach((i) => stopKeys(i));
-      box.appendChild(card);
-    });
+  /* ---------- หน้าต่างจัดการตัวแปร (ลอยเหนือกราฟ ปรับค่าได้ขณะฟังเสียง) · สัญญาณของโปรเจกต์อยู่ในเมนู ☰ (js/hub.js) ---------- */
+  const varWin = $('#varwin');
+  function showVars(on) {
+    varWin.hidden = !on;
+    $('[data-a="vars"]').classList.toggle('on', !!on);
+    try { localStorage.setItem('soundnode.varwin', on ? '1' : '0'); } catch (e) {}
   }
-  if ($('#addSig')) $('#addSig').addEventListener('click', () => {
-    const nm = newSigName(); sigOpen.add(nm);
-    setSigDefs([...sigDefs(), { name: nm, params: [{ name: 'ค่า', type: 'num' }] }]);
-    log(`สร้างสัญญาณ “${nm}”`, 'sys');
-    requestAnimationFrame(() => { const i = [...document.querySelectorAll('#sigs .sn')].pop(); if (i) { i.focus(); i.select(); } });
+  $('#varX').addEventListener('click', () => showVars(false));
+  ['pointerdown', 'wheel', 'contextmenu', 'dblclick'].forEach((ev) => varWin.addEventListener(ev, (e) => e.stopPropagation()));
+  varWin.querySelector('.vwh').addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    const r = varWin.getBoundingClientRect(), pr = canvas.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = (ev) => { varWin.style.left = clamp(ev.clientX - pr.left - dx, 0, pr.width - 80) + 'px'; varWin.style.top = clamp(ev.clientY - pr.top - dy, 0, pr.height - 30) + 'px'; };
+    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
   });
-
-  // ค่าตัวแปรที่ถูกโหนด “ตั้งค่าตัวแปรโหนดกราฟ” เขียน → อัปเดตแผงซ้ายตามจริง
+  // ค่าตัวแปรที่ถูกโหนด “ตั้งค่าตัวแปรโหนดกราฟ” เขียน → อัปเดตหน้าต่างตัวแปรตามจริง
   function syncVarsUI() {
     if (!varsDirty) return;
     varsDirty = false;
@@ -2795,8 +2773,12 @@ window.addEventListener('load', function () {
   canvas.addEventListener('drop', (e) => {
     e.preventDefault();
     // ลากไฟล์ SoundNode (.snode / .snproj / .snui / .json) มาวาง = เปิดไฟล์
-    const snf = [...(e.dataTransfer.files || [])].find((f) => /\.(snode|snproj|snui|json)$/i.test(f.name));
-    if (snf) { openSnFile(snf); return; }
+    const snf = [...(e.dataTransfer.files || [])].find((f) => /\.(snode|snproj|snui|snpack|json)$/i.test(f.name));
+    if (snf) {                                          // ขอตัวชี้ไฟล์ก่อน (ต้องเรียกทันทีในอีเวนต์ drop) → บันทึกทับไฟล์ที่ลากมาได้
+      const it = [...(e.dataTransfer.items || [])].find((i) => i.kind === 'file' && i.getAsFileSystemHandle);
+      const h = it && e.dataTransfer.files.length === 1 ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
+      h.then((x) => openSnFile(snf, x)); return;
+    }
     // ลากไฟล์เสียงจากเครื่องมาวาง → สร้างโหนด “ไฟล์เสียง” (วางบนโหนดไฟล์เสียงเดิม = เปลี่ยนไฟล์)
     const files = [...(e.dataTransfer.files || [])].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|m4a|flac|aac|webm)$/i.test(f.name));
     if (files.length) {
@@ -2854,6 +2836,7 @@ window.addEventListener('load', function () {
   function applyPreset(id) {
     const P = PRESETS.find((p) => p.id === id); if (!P) return;
     flushPendingSave();
+    if (SH && !SH.player) window.SN_FILE.handles.del('doc:' + DOC_ID);   // เนื้อหาใหม่ทั้งหมด → ไม่บันทึกทับไฟล์เดิมของผู้ใช้
     state.preset = id;
     // การทดลองที่มีจอ UI ของตัวเอง → ใส่ไฟล์ “การจัดการ กลุ่มควบคุม UI” ก่อน แล้วเปิดจอ UI ลอยให้เห็นทันที
     const withUi = !!(P.ui && SH && SH.presetUi && SH.presetUi(P.ui, P.title));
@@ -2896,7 +2879,8 @@ window.addEventListener('load', function () {
     openSnFile(f);
     e.target.value = '';
   });
-  function openSnFile(f) {
+  function openSnFile(f, handle) {
+    if (SH && SH.openFile) { SH.openFile(f, handle).catch((err) => toast(window.SN_FILE.errText(err))); return; }
     window.SN_FILE.decode(f).then(({ data: d, kind }) => {
       const name = window.SN_FILE.baseOf(f.name);
       if (kind === 'project') {                              // ไฟล์โปรเจกต์ = เปิดทุกแท็บในโปรเจกต์
@@ -3246,7 +3230,7 @@ window.addEventListener('load', function () {
     if (!restored) { state.preset = PRESETS[0].id; loadGraph(PRESETS[0], { label: 'เริ่มต้น' }); }
     docs.list = [{ id: newDocId(), name: curTitle(), named: false, data: null }]; docs.cur = 0;
   }
-  renderVars(); renderSignals(); renderInfo(); markPreset(); updatePower();
+  renderVars(); renderInfo(); markPreset(); updatePower();
   flushSave(); markClean(); renderTabs();
   setPanels(panels.left, panels.right);
   requestAnimationFrame(() => { fitView(); drawWires(); });
@@ -3296,8 +3280,10 @@ window.addEventListener('load', function () {
   function receiveUi(d) { if (!closed) env.emit('uigroup', d); }
   try { if (localStorage.getItem('soundnode.uiwin') === '1') showUiWin(true); } catch (e) {}
 
+  try { if (localStorage.getItem('soundnode.varwin') === '1' && !(SH && SH.player)) showVars(true); } catch (e) {}
+
   window.SoundNode = {
-    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
+    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, showVars, setRightTab, exportFile, saveProject, saveUi, openPicker, toast, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
     docId: DOC_ID, serialize: () => serialize(),
     keyEvent: (type, k) => { if (!closed) env.emit(type, k); },   // แอปที่ส่งออก: ส่งแป้นพิมพ์จากหน้าหลักเข้ากราฟ
     onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },

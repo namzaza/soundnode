@@ -31,8 +31,9 @@
       </svg>
       <span class="name">SoundNode</span>
       <span class="sub">ห้องแล็บฟิสิกส์เสียง</span>
-      <span class="by">โดย น้ำ กรวิชญ์</span>
+      <a class="by" href="https://mizoru-portfolio.web.app/" target="_blank" rel="noopener" title="เปิดเว็บผลงานของ น้ำ กรวิชญ์ (แท็บใหม่)">โดย น้ำ กรวิชญ์</a>
     </div>
+    <button id="hubBtn" title="เมนู: ตัวแปร · สัญญาณ · คลังจุดเชื่อมต่อ · นำเข้า/ส่งออก · บันทึก · ช่วยเหลือ" aria-label="เมนู"><svg viewBox="0 0 20 20"><path d="M3 5.5 H17 M3 10 H17 M3 14.5 H17"/></svg></button>
     <!-- แท็บไฟล์ที่เปิด: ไฟเขียว = ไฟล์ที่กำลังทำงาน -->
     <div id="ftabs">
       <div id="ftlist"></div>
@@ -46,7 +47,7 @@
     <div class="sep"></div>
     <button class="pill" id="btnSync" title="ให้ตัวกำเนิดคลื่นทุกตัวเริ่มพร้อมกัน เพื่อจัดเฟสใหม่">⟲ ซิงก์เฟส</button>
     <button class="pill ghost" id="btnClear" title="ล้างกราฟทั้งหมด (เลิกทำได้ด้วย Ctrl+Z)">ล้าง</button>
-    <input id="fileIn" type="file" accept=".snode,.snproj,.snui,.json" hidden>
+    <input id="fileIn" type="file" accept=".snode,.snproj,.snui,.snpack,.json" hidden>
     <span id="sr" class="sr">—</span>
   </header>
 
@@ -56,16 +57,6 @@
       <section>
         <h3>การทดลอง <span>กดเลข 1–9, 0</span></h3>
         <div id="presets"></div>
-      </section>
-      <section>
-        <h3>ตัวแปรของกราฟ <button id="addVar" class="addvar" title="เพิ่มตัวแปร">+ เพิ่ม</button></h3>
-        <div id="vars"></div>
-        <h4 class="subh">ตัวแปรเฉพาะที่ <span>อ่านอย่างเดียว · ไม่บันทึก</span></h4>
-        <div id="locals"></div>
-      </section>
-      <section>
-        <h3>สัญญาณของโปรเจกต์ <button id="addSig" class="addvar addsig" title="สร้างสัญญาณใหม่ (ใช้ได้ทุกไฟล์ในโปรเจกต์)">+ สร้าง</button></h3>
-        <div id="sigs"></div>
       </section>
       <section>
         <h3>โหนด <span>คลิกหรือลากลงกราฟ</span></h3>
@@ -87,6 +78,15 @@
       <div id="menu" class="menu" hidden></div>
       <div id="pop" class="pop" hidden></div>
       <div id="help" hidden></div>
+      <!-- หน้าต่างจัดการตัวแปร: ลอยเหนือกราฟ ปรับค่าได้ขณะฟังเสียง -->
+      <div id="varwin" hidden>
+        <div class="vwh"><b>การจัดการตัวแปร</b><span id="varCount"></span><button id="addVar" class="addvar" title="เพิ่มตัวแปร">+ เพิ่ม</button><button id="varX" class="vwx" title="ปิด">×</button></div>
+        <div class="vwb">
+          <div id="vars"></div>
+          <h4 class="subh">ตัวแปรเฉพาะที่ <span>อ่านอย่างเดียว · ไม่บันทึก</span></h4>
+          <div id="locals"></div>
+        </div>
+      </div>
       <!-- ปุ่มซ่อน/แสดงแผงที่ขอบซ้าย-ขวา -->
       <button id="edgeL" class="edge l" title="ซ่อนแผงซ้าย ( [ )"><svg viewBox="0 0 10 20"><path d="M7 5 L3 10 L7 15"/></svg></button>
       <button id="edgeR" class="edge r" title="ซ่อนแผงขวา ( ] )"><svg viewBox="0 0 10 20"><path d="M3 5 L7 10 L3 15"/></svg></button>
@@ -98,10 +98,10 @@
         <button data-a="note" title="เพิ่มกล่องความคิดเห็น"><svg viewBox="0 0 20 20"><path d="M4 5 a2 2 0 0 1 2 -2 H14 a2 2 0 0 1 2 2 V11 a2 2 0 0 1 -2 2 H9 L5.5 16 V13 H6 a2 2 0 0 1 -2 -2 Z"/><path class="f" d="M7 8 h1 M10 8 h1 M13 8 h0.01"/></svg></button>
         <button data-a="find" title="ค้นหาโหนดในกราฟ (Ctrl+F)"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 L16.5 16.5"/></svg></button>
         <button data-a="full" title="กราฟเต็มพื้นที่ — ซ่อน/แสดงแผงซ้ายและขวาพร้อมกัน ( \ )"><svg viewBox="0 0 20 20"><path d="M3 7 V3 H7 M13 3 H17 V7 M17 13 V17 H13 M7 17 H3 V13"/></svg></button>
-        <button data-a="vars" class="on" title="แสดง/ซ่อนแผงซ้าย: การทดลองและตัวแปร ( [ )"><svg viewBox="0 0 20 20"><path d="M3 4 H8 V9 H3 Z M3 9 V15 H6"/><text x="8.5" y="16" font-size="8.5" font-family="JetBrains Mono, monospace" stroke="none" fill="currentColor">{x}</text></svg></button>
+        <button data-a="vars" title="การจัดการตัวแปร: เพิ่ม แก้ ปรับค่าตัวแปรของกราฟ (V)"><svg viewBox="0 0 20 20"><path d="M3 4 H8 V9 H3 Z M3 9 V15 H6"/><text x="8.5" y="16" font-size="8.5" font-family="JetBrains Mono, monospace" stroke="none" fill="currentColor">{x}</text></svg></button>
         <button data-a="flow" id="btnFlow" title="แสดงการไหล: ทิศทางสัญญาณ ค่าบนเส้น และลำดับการทำงาน (L)"><svg viewBox="0 0 20 20"><circle cx="5.5" cy="14.5" r="1.6" class="f"/><path d="M4 9.5 a6 6 0 0 1 6.5 6.5 M4 5 a10.5 10.5 0 0 1 11 11"/></svg></button>
         <button data-a="right" class="on" title="แสดง/ซ่อนแผงขวา: คำอธิบายและบันทึก ( ] )"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M12 4 V16 M14 7.5 H15.5 M14 10 H15.5"/></svg></button>
-        <button data-a="log" title="บันทึก (Log) และจอภาพสเปกตรัมสด — แสดงที่แผงขวา"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M6 8 L8.5 10 L6 12 M10 12.5 H14"/></svg></button>
+        <button data-a="log" title="บันทึก (Log) — แสดงที่แผงขวา"><svg viewBox="0 0 20 20"><path d="M3 4 H17 V16 H3 Z M6 8 L8.5 10 L6 12 M10 12.5 H14"/></svg></button>
         <button data-a="ui" title="จอ UI: หน้าจอจากไฟล์ “การจัดการ กลุ่มควบคุม UI” — คลิกปุ่มบนจอได้ขณะทำงาน"><svg viewBox="0 0 20 20"><path d="M3 4.5 H17 V14.5 H3 Z M7 17 H13 M10 14.5 V17"/><path d="M6 11.5 H9.5 M6 8 H14"/></svg></button>
         <i class="dsep"></i>
         <button data-a="zoom" class="zoom" title="ระดับการซูม"><span id="zv">100%</span><svg viewBox="0 0 20 20" class="car"><path class="f" d="M6 8 H14 L10 13 Z"/></svg></button>
@@ -111,7 +111,7 @@
         <button data-a="undo" title="เลิกทำ (Ctrl+Z)"><svg viewBox="0 0 20 20"><path d="M8 5 L4 9 L8 13 M4 9 H12 a4 4 0 0 1 0 8 H10"/></svg></button>
         <button data-a="redo" title="ทำซ้ำ (Ctrl+Y)"><svg viewBox="0 0 20 20"><path d="M12 5 L16 9 L12 13 M16 9 H8 a4 4 0 0 0 0 8 H10"/></svg></button>
         <i class="dsep"></i>
-        <button data-a="save" class="save" title="บันทึกเป็นไฟล์ .snode (Ctrl+S) — จุดสีเหลือง = มีการแก้ไขที่ยังไม่บันทึก"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg><i class="dot"></i></button>
+        <button data-a="save" class="save" title="บันทึก (Ctrl+S) — ทับไฟล์ .snode เดิม · ครั้งแรกเลือกที่เก็บ · จุดสีเหลือง = มีการแก้ไขที่ยังไม่บันทึก"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg><i class="dot"></i></button>
         <button data-a="export" class="export" title="ส่งออก: อัดเสียง WAV (R) · ภาพกราฟ PNG · รายงานการทดลอง PDF (P)"><svg viewBox="0 0 20 20"><path d="M10 3 V12 M6.5 6.5 L10 3 L13.5 6.5 M4 11 V16 H16 V11"/></svg><i class="recdot"></i></button>
         <button data-a="proj" title="โปรเจกต์: บันทึก/นำเข้าทุกแท็บพร้อมไฟล์เสียง (Ctrl+Shift+S)"><svg viewBox="0 0 20 20"><path d="M3 6 H7 L8.5 7.5 H14 V9 M3 6 V15 H5 M6 10 H10 L11.5 11.5 H17 V16 H6 Z"/></svg></button>
         <button data-a="open" title="เปิดไฟล์การทดลอง .snode · โปรเจกต์ .snproj · ไฟล์ UI .snui (อ่านไฟล์ .json แบบเก่าได้)"><svg viewBox="0 0 20 20"><path d="M4 5 H8 L10 7 H16 V15 H4 Z M10 13 V9 M8 11 L10 9 L12 11"/></svg></button>
@@ -122,9 +122,11 @@
     <aside id="right">
       <div class="rtabs">
         <button data-t="info" class="on">คำอธิบาย</button>
+        <button data-t="mon">จอภาพสด <span id="monCount"></span></button>
         <button data-t="log">บันทึก (Log) <span id="logBadge" hidden>0</span></button>
       </div>
       <div id="info"></div>
+      <div id="monPane" hidden><div id="monList"></div></div>
       <div id="logPane" hidden>
         <div class="logbar">
           <select id="logFilter" class="dd" title="กรองตามระดับ">
@@ -132,10 +134,6 @@
           </select>
           <span id="logCount">0 รายการ</span>
           <button id="logClear" class="pill ghost" title="ล้างบันทึกทั้งหมด">ล้าง</button>
-        </div>
-        <div id="monitor">
-          <button id="monHead" class="monhead" title="ย่อ/ขยายจอภาพสด"><svg viewBox="0 0 10 10"><path d="M2 3.5 L5 6.5 L8 3.5"/></svg>จอภาพสด <span id="monCount"></span></button>
-          <div id="monList"></div>
         </div>
         <div id="logList" data-f="all"><div id="logEmpty">ยังไม่มีบันทึก — ใช้โหนด “พิมพ์สตริง” (หมวดดำเนินการ) เพื่อพิมพ์ข้อความลงที่นี่</div></div>
       </div>
@@ -163,6 +161,7 @@
 <script src="js/pwa.js"></script>
 <script src="js/ui-runtime.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/hub.js"></script>
 <script src="js/export-app.js"></script>
 <script src="js/app.js"></script>
 </body>

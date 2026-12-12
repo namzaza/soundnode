@@ -36,7 +36,7 @@
       window.launchQueue.setConsumer(async (p) => {
         if (!p.files || !p.files.length) return;
         for (let i = 0; i < 100 && !(window.SN_SHELL && window.SN_SHELL.openFile); i++) await new Promise((r) => setTimeout(r, 50));
-        for (const h of p.files) { try { await window.SN_SHELL.openFile(await h.getFile()); } catch (e) {} }
+        for (const h of p.files) { try { await window.SN_SHELL.openFile(await h.getFile(), h); } catch (e) {} }
       });
     }
   }

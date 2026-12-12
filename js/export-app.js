@@ -111,7 +111,7 @@
       try { const r = await fetch(encodeURI(m[1])); if (r.ok) proj.audio[m[1]] = await SH.toDataURL(await r.arrayBuffer()); } catch (e) {}
     }
     const html = await get('index.html'), css = await get('css/style.css');
-    const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]).filter((s) => !/(shell|pwa|export-app|player)\.js$/.test(s));
+    const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]).filter((s) => !/(shell|hub|pwa|export-app|player)\.js$/.test(s));
     const codes = await Promise.all(srcs.map(get));
     const top = await Promise.all(['js/ui-runtime.js', 'js/player.js'].map(get));
     const body = html.slice(html.indexOf('<body'), html.lastIndexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '');

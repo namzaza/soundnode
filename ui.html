@@ -25,6 +25,7 @@
       <span class="name">SoundNode</span>
       <span class="sub">ห้องแล็บฟิสิกส์เสียง</span>
     </div>
+    <button id="hubBtn" title="เมนู: ตัวแปร · สัญญาณ · คลังจุดเชื่อมต่อ · นำเข้า/ส่งออก · บันทึก · ช่วยเหลือ" aria-label="เมนู"><svg viewBox="0 0 20 20"><path d="M3 5.5 H17 M3 10 H17 M3 14.5 H17"/></svg></button>
     <div id="ftabs">
       <div id="ftlist"></div>
       <button id="ftadd" title="สร้างไฟล์ใหม่ (แท็บใหม่)">+</button>
@@ -36,7 +37,7 @@
     <button class="uib" id="uReset" title="รีเซ็ตสถานะขณะทำงานกลับเป็นค่าเริ่มต้น">⟲</button>
     <i class="usep"></i>
     <button class="uib" id="uOpen" title="เปิดไฟล์ UI .snui (Ctrl+O)"><svg viewBox="0 0 20 20"><path d="M4 5 H8 L10 7 H16 V15 H4 Z M10 13 V9 M8 11 L10 9 L12 11"/></svg></button>
-    <button class="uib" id="uSave" title="บันทึกไฟล์ UI เป็น .snui (Ctrl+S)"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg></button>
+    <button class="uib" id="uSave" title="บันทึกไฟล์ UI (Ctrl+S) — ทับไฟล์ .snui เดิม · ครั้งแรกเลือกที่เก็บ"><svg viewBox="0 0 20 20"><path d="M4 4 H13 L16 7 V16 H4 Z M7 4 V8 H12 V4 M7 16 V12 H13 V16"/></svg></button>
     <input id="uFileIn" type="file" hidden>
     <button class="uib uxapp ut" id="uTestApp" title="ทดสอบในสถานการณ์จริง: เปิดแอปในแท็บใหม่ เหมือนไฟล์ที่ส่งออก (เห็นเฉพาะจอ UI กราฟทำงานจริง) พร้อมแผงบันทึกคำสั่งจากโหนดคุม UI">🧪 ทดสอบแบบแอป</button>
     <button class="uib uxapp" id="uExport" title="ส่งออกเป็นแอป (.html ไฟล์เดียว) — ผู้เปิดเห็นเฉพาะจอ UI แก้ไขไม่ได้">📦 ส่งออกเป็นแอป</button>
@@ -92,5 +93,6 @@
 <script src="js/pwa.js"></script>
 <script src="js/ui-runtime.js"></script>
 <script src="js/ui-editor.js"></script>
+<script src="js/hub.js"></script>
 </body>
 </html>

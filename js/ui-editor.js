@@ -107,23 +107,31 @@
   const flushSave = () => { if (saveT) { clearTimeout(saveT); saveT = 0; if (SH && SH.uiChanged) SH.uiChanged(doc); } };
   $('#uReset').addEventListener('click', () => { if (SH && SH.uiReset) { SH.uiReset(); toast('รีเซ็ตสถานะกลุ่มควบคุม UI แล้ว'); } });
   /* บันทึก / เปิดไฟล์ UI .snui (เลขฐานสองแบบบีบอัด — ดู js/snfile.js) */
-  async function exportUi() {
+  async function exportUi(as) {
     flushSave();
-    const nm = await window.SN_FILE.save(clone(doc), 'ui', ((SH && SH.project) || 'SoundNode') + ' - UI');
-    toast('บันทึกเป็นไฟล์ ' + nm + ' แล้ว');
+    const F = window.SN_FILE;
+    try {
+      const r = SH && SH.exportUi ? await SH.exportUi(as) : await F.saveTo(clone(doc), 'ui', 'SoundNode - UI', 'ui', { as });
+      if (r) toast(F.howText(r));
+    } catch (e) { toast('บันทึกไม่สำเร็จ: ' + (e && e.message || e)); }
   }
-  $('#uSave').addEventListener('click', exportUi);
-  $('#uTestApp').addEventListener('click', () => { flushSave(); if (SH && SH.testApp) SH.testApp(); else toast('ทดสอบแบบแอปได้เมื่อเปิดผ่านแอปหลัก (index.html)'); });
-  $('#uExport').addEventListener('click', () => { flushSave(); if (SH && SH.exportApp) SH.exportApp(); else toast('ส่งออกเป็นแอปได้เมื่อเปิดผ่านแอปหลัก (index.html)'); });
-  $('#uOpen').addEventListener('click', () => $('#uFileIn').click());
-  $('#uFileIn').accept = '.snui,.json';
-  $('#uFileIn').addEventListener('change', (e) => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  async function openPicker() {
+    try { const r = await window.SN_FILE.pick(); if (r === undefined) $('#uFileIn').click(); else if (r) openFile(r.file, r.handle); }
+    catch (e) { $('#uFileIn').click(); }
+  }
+  function openFile(f, handle) {
+    if (SH && SH.openFile) { SH.openFile(f, handle).catch((err) => toast(window.SN_FILE.errText(err))); return; }
     window.SN_FILE.decode(f).then(({ data, kind }) => {
-      if (kind !== 'ui') { toast(kind === 'project' ? 'ไฟล์นี้เป็นโปรเจกต์ — เปิดจากปุ่มโปรเจกต์ในไฟล์กราฟ' : 'ไฟล์นี้ไม่ใช่ไฟล์ UI (.snui)'); return; }
-      if (SH && SH.importUi) { SH.importUi(data); return; }
+      if (kind !== 'ui') { toast('ไฟล์นี้ไม่ใช่ไฟล์ UI (.snui)'); return; }
       doc = U.normDoc(data); V.set = doc.cur; V.sel = null; commit(); renderAll();
     }).catch((err) => toast(window.SN_FILE.errText(err)));
+  }  $('#uSave').addEventListener('click', () => exportUi());
+  $('#uTestApp').addEventListener('click', () => { flushSave(); if (SH && SH.testApp) SH.testApp(); else toast('ทดสอบแบบแอปได้เมื่อเปิดผ่านแอปหลัก (index.html)'); });
+  $('#uExport').addEventListener('click', () => { flushSave(); if (SH && SH.exportApp) SH.exportApp(); else toast('ส่งออกเป็นแอปได้เมื่อเปิดผ่านแอปหลัก (index.html)'); });
+  $('#uOpen').addEventListener('click', openPicker);
+  $('#uFileIn').accept = window.SN_FILE.ACCEPT;
+  $('#uFileIn').addEventListener('change', (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f);
   });
   $('#uUndo').addEventListener('click', () => restore(hist.idx - 1));
   $('#uRedo').addEventListener('click', () => restore(hist.idx + 1));
@@ -648,7 +656,7 @@
     if (mod && k === 'z') { e.preventDefault(); restore(hist.idx + (e.shiftKey ? 1 : -1)); return; }
     if (mod && k === 'y') { e.preventDefault(); restore(hist.idx + 1); return; }
     if (mod && k === 's') { e.preventDefault(); exportUi(); return; }
-    if (mod && k === 'o') { e.preventDefault(); $('#uFileIn').click(); return; }
+    if (mod && k === 'o') { e.preventDefault(); openPicker(); return; }
     if (V.mode === 'run') { if (!mod && k.length === 1 && SH && SH.uiKey && SH.uiKey(k)) e.preventDefault(); return; }
     if (mod && k === 'd') { e.preventDefault(); dupSel(); return; }
     const c = selCtrl(); if (!c) return;
@@ -666,7 +674,7 @@
   };
   function renderAll() { renderList(); renderTree(); renderStage(); renderRight(); }
   window.SoundNode = {
-    serialize: () => clone(doc), isDirty: () => false, markClean() {},
+    serialize: () => clone(doc), isDirty: () => false, markClean() {}, exportFile: exportUi, openPicker, toast,
     wake() { renderTabs(); if (V.mode === 'run') runScreen(); else requestAnimationFrame(() => { layoutStage(); drawSel(); }); },
     shutdown() { flushSave(); }, flush() { flushSave(); },
   };

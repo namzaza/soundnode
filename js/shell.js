@@ -19,7 +19,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
     del(k) { try { localStorage.removeItem(k); } catch (e) {} },
   };
-  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map(), signals: [], macros: [] };
+  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map(), signals: [], macros: [], folders: [] };   // folders = โฟลเดอร์ของจุดเชื่อมผสม (รวมโฟลเดอร์ว่าง)
 
   /* ---------- โหลดแท็บที่เปิดค้างไว้ (ย้ายข้อมูลจากรุ่นก่อนให้อัตโนมัติ) ---------- */
   const saved = ls.get(TABS_KEY);
@@ -28,6 +28,7 @@
     S.cur = saved.cur; if (saved.project) S.project = saved.project;
     if (Array.isArray(saved.signals)) S.signals = saved.signals;
     if (Array.isArray(saved.macros)) S.macros = saved.macros;
+    if (Array.isArray(saved.folders)) S.folders = saved.folders;
     S.list = S.list.filter((d) => d.kind !== 'macro' || S.macros.some((m) => m.uid === d.mid));
     if (!S.list.length) { const id = newId(); S.list.push({ id, name: 'ไฟล์ใหม่ 1', named: false, kind: 'graph' }); S.cur = id; }
   } else {
@@ -43,7 +44,7 @@
     }
   }
   if (!S.list.some((d) => d.id === S.cur)) S.cur = S.list[0].id;
-  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list, signals: S.signals, macros: S.macros });
+  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list, signals: S.signals, macros: S.macros, folders: S.folders });
   persist();
 
   /* ---------- หน้าจอ: กรอบของแต่ละแท็บซ้อนกัน แสดงทีละกรอบ (กรอบที่ซ่อนยังทำงานต่อ) ---------- */
@@ -108,7 +109,8 @@
   function uiDocNow() { const t = uiTab(); if (!t) return null; if (!UI.doc) UI.doc = UIK.normDoc(ls.get(DOC(t.id))); return UI.doc; }
   function uiRtNow() { const d = uiDocNow(); if (!d) return null; if (!UI.rt) UI.rt = UIK.initRt(d); return UI.rt; }
   function uiNotify(what, data) { for (const id of S.frames.keys()) { try { const w = win(id); w && w.SN_onUi && w.SN_onUi(what, data); } catch (e) {} } }
-  function macroNotify(fromId) { for (const id of S.frames.keys()) { if (id === fromId) continue; try { const w = win(id); w && w.SN_onMacros && w.SN_onMacros(); } catch (e) {} } }
+  function macroNotify(fromId) { for (const id of S.frames.keys()) { if (id === fromId) continue; try { const w = win(id); w && w.SN_onMacros && w.SN_onMacros(); } catch (e) {} } hubTouch(); }
+  const hubTouch = () => { if (window.SN_HUB) window.SN_HUB.touch(); };   // หน้าต่างของเมนู ☰ ที่เปิดอยู่ → วาดใหม่
   function nextName(base) { let k = 1; while (S.list.some((d) => d.name === base + ' ' + k)) k++; return base + ' ' + k; }
 
   /* ---------- ฐานข้อมูลไฟล์เสียง (ที่เดียวกับ AudioStore ใน nodes.js) ---------- */
@@ -119,6 +121,43 @@
   const toDataURL = (bytes) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(null); r.readAsDataURL(new Blob([bytes])); });
 
 
+  const keys = () => window.SN_FILE.handles;          // ตัวชี้ไฟล์ในเครื่องของแต่ละเอกสาร (บันทึกทับ)
+  // ไฟล์เสียงในเครื่องที่ข้อความ JSON อ้างถึง: ชื่อเต็ม หรือชื่อไม่มีนามสกุล (โหนดบันทึกเสียงเก็บชื่อ “เสียงของฉัน” → ไฟล์ “เสียงของฉัน.wav”)
+  const refersTo = (text, k) => text.includes(JSON.stringify(String(k))) || text.includes(JSON.stringify(String(k).replace(/\.[^.]+$/, '')));
+  async function audioFor(text) {
+    const audio = {};
+    for (const k of (await idbDo('readonly', (s) => s.getAllKeys())) || []) {
+      if (!refersTo(text, k)) continue;
+      const bytes = await idbDo('readonly', (s) => s.get(k));
+      if (bytes) audio[k] = await toDataURL(bytes);
+    }
+    return audio;
+  }
+  async function putAudio(audio, text) {
+    for (const [k, url] of Object.entries(audio || {})) {
+      if (text != null && !refersTo(text, k)) continue;
+      try { const bytes = await (await fetch(url)).arrayBuffer(); await idbDo('readwrite', (s) => s.put(bytes, k)); } catch (e) {}
+    }
+  }
+  const copy = (o) => JSON.parse(JSON.stringify(o));
+  // ข้อมูลล่าสุดของแท็บ (แท็บที่เปิดอยู่ = จากตัวแก้ไข · ยังไม่เปิด = ที่เก็บไว้ในเครื่อง)
+  function dataOf(d) {
+    let data = null;
+    try { const a = app(d.id); if (a && a.serialize) data = a.serialize(); } catch (e) {}
+    return data || ls.get(DOC(d.id)) || (d.kind === 'ui' ? UIK.blankDoc() : BLANK());
+  }
+  /* สิ่งที่กราฟ (รายการโหนด) ต้องใช้: จุดเชื่อมผสมที่ซ้อนกันทุกชั้น + สัญญาณ · pool = นิยามที่จะค้น */
+  function depsOf(nodeLists, pool) {
+    const macros = new Map(), signals = new Set(), st = nodeLists.slice();
+    while (st.length) for (const n of st.pop() || []) {
+      const nm = (n.params || n.p || {}).name;
+      if ((n.type === 'signal' || n.type === 'ev_signal') && nm) signals.add(nm);
+      const m = /^mc_(?!in$|out$)/.test(n.type) && pool.find((x) => x.uid === n.type.slice(3));
+      if (m && !macros.has(m.uid)) { macros.set(m.uid, m); st.push((m.graph || {}).nodes); }
+    }
+    return { macros: [...macros.values()], signals: [...signals] };
+  }
+
   /* ---------- ส่วนที่กรอบแต่ละแท็บเรียกใช้ ---------- */
   window.SN_SHELL = {
     tabs: () => S.list.map((d) => ({ id: d.id, kind: d.kind || 'graph', name: d.name, named: d.named, cur: d.id === S.cur, loaded: S.frames.has(d.id), live: !!S.live.get(d.id) })),
@@ -128,7 +167,13 @@
     signals: () => S.signals,
     setSignals(list, renames) {
       S.signals = JSON.parse(JSON.stringify(list)); persist();
+      if (renames) {                                  // เปลี่ยนชื่อ → แก้ในแท็บที่ยังไม่ได้เปิด และในกราฟของจุดเชื่อมผสมด้วย
+        const fix = (nodes) => { let k = 0; (nodes || []).forEach((n) => { const p = n.params || n.p; if ((n.type === 'signal' || n.type === 'ev_signal') && p && renames[p.name] != null) { p.name = renames[p.name]; k++; } }); return k; };
+        S.list.forEach((d) => { if ((d.kind || 'graph') !== 'graph' || S.frames.has(d.id)) return; const x = ls.get(DOC(d.id)); if (x && fix(x.nodes)) ls.set(DOC(d.id), x); });
+        let k = 0; S.macros.forEach((m) => { k += fix((m.graph || {}).nodes); }); if (k) { persist(); macroNotify(); }
+      }
       for (const id of S.frames.keys()) { try { const a = app(id); a && a.onSignals && a.onSignals(renames ? JSON.parse(JSON.stringify(renames)) : null); } catch (e) {} }
+      hubTouch();
     },
     broadcast(fromId, name, vals) {
       let k = 0; const from = (byId(fromId) || {}).name;
@@ -150,7 +195,7 @@
     // ไฟล์ “การจัดการ กลุ่มควบคุม UI” มีได้ไฟล์เดียวต่อโปรเจกต์ (ทุกไฟล์กราฟควบคุมหน้าจอเดียวกัน)
     newUiDoc() {
       const t = uiTab(); if (t) { show(t.id); return t.id; }
-      UI.doc = null; UI.rt = null;
+      UI.doc = null; UI.rt = null; keys().del('ui');
       return window.SN_SHELL.newDoc('การจัดการ กลุ่มควบคุม UI', UIK.blankDoc(), 'ui');
     },
 
@@ -206,6 +251,7 @@
       if (!m || !m.uid) return false;
       m = JSON.parse(JSON.stringify(m));
       const i = S.macros.findIndex((x) => x.uid === m.uid);
+      if (i < 0 && fromId && (byId(fromId) || {}).mid === m.uid) return false;   // แท็บของจุดเชื่อมผสมที่เพิ่งถูกลบ บันทึกตัวเองตอนปิด → ไม่ให้กลับมาอีก
       if (i < 0) S.macros.push(m); else S.macros[i] = m;
       S.list.forEach((d) => { if (d.kind === 'macro' && d.mid === m.uid && d.name !== m.name) { d.name = m.name; const f = S.frames.get(d.id); if (f) f.title = m.name; } });
       persist(); macroNotify(fromId); renderAll();
@@ -247,7 +293,7 @@
       const i = S.list.indexOf(d);
       // ปิดในรอบถัดไป: ปุ่ม × อยู่ในกรอบที่กำลังจะถูกลบ
       setTimeout(() => {
-        shut(id); ls.del(DOC(id)); S.list.splice(i, 1);
+        shut(id); ls.del(DOC(id)); keys().del('doc:' + id); S.list.splice(i, 1);
         if (d.kind === 'ui') { UI.doc = null; UI.rt = null; uiNotify('doc'); }
         if (!S.list.length) { window.SN_SHELL.newDoc(); return; }
         if (id === S.cur) show(S.list[Math.min(i, S.list.length - 1)].id); else { persist(); renderAll(); }
@@ -255,15 +301,16 @@
     },
 
     /* โปรเจกต์: ทุกแท็บ + ไฟล์เสียงที่กราฟอ้างถึง (ไฟล์จากเครื่อง/ที่บันทึกไว้) */
-    async saveProject() {
-      let nm = prompt('ชื่อโปรเจกต์', S.project); if (nm == null) return null;
-      nm = nm.trim() || S.project; S.project = nm; persist();
-      const proj = await window.SN_SHELL.collect(true);
-      const fname = await window.SN_FILE.save(proj, 'project', nm);   // .snproj (เลขฐานสองแบบบีบอัด)
-      renderAll();
-      return { file: fname, files: proj.files.length, audio: Object.keys(proj.audio).length };
-    },
-    // รวบรวมทั้งโปรเจกต์ (ทุกแท็บ + ไฟล์เสียงที่กราฟอ้างถึง) — ใช้ทั้งบันทึกโปรเจกต์และส่งออกเป็นแอป
+    async saveProject(as) {
+      const F = window.SN_FILE;
+      if (!F.canOver) { let nm = prompt('ชื่อโปรเจกต์', S.project); if (nm == null) return null; S.project = nm.trim() || S.project; persist(); }
+      let proj;
+      const r = await F.saveTo(async (fname) => { if (fname) S.project = F.baseOf(fname) || S.project; return (proj = await window.SN_SHELL.collect(false)); }, 'project', S.project, 'project', { as });
+      if (!r) return null;
+      for (const id of S.frames.keys()) { try { const a = app(id); a && a.markClean && a.markClean(); } catch (e) {} }
+      persist(); renderAll();
+      return { ...r, file: r.name, files: proj.files.length, audio: Object.keys(proj.audio).length };
+    },    // รวบรวมทั้งโปรเจกต์ (ทุกแท็บ + ไฟล์เสียงที่กราฟอ้างถึง) — ใช้ทั้งบันทึกโปรเจกต์และส่งออกเป็นแอป
     async collect(clean) {
       const nm = S.project;
       const files = S.list.filter((d) => d.kind !== 'macro').map((d) => {
@@ -271,31 +318,90 @@
         try { const a = app(d.id); if (a && a.serialize) { data = a.serialize(); if (clean && a.markClean) a.markClean(); } } catch (e) {}
         return { name: d.name, named: d.named, kind: d.kind || 'graph', data: data || ls.get(DOC(d.id)) || (d.kind === 'ui' ? UIK.blankDoc() : BLANK()) };
       });
-      const text = JSON.stringify([files, S.macros]), audio = {};
-      const keys = (await idbDo('readonly', (s) => s.getAllKeys())) || [];
-      for (const k of keys) {
-        // ไฟล์ที่กราฟอ้างถึง: ชื่อเต็ม หรือชื่อไม่มีนามสกุล (โหนดบันทึกเสียงเก็บชื่อ “เสียงของฉัน” → ไฟล์ “เสียงของฉัน.wav”)
-        const full = JSON.stringify(String(k)), bare = JSON.stringify(String(k).replace(/\.[^.]+$/, ''));
-        if (!text.includes(full) && !text.includes(bare)) continue;
-        const bytes = await idbDo('readonly', (s) => s.get(k));
-        if (bytes) audio[k] = await toDataURL(bytes);
-      }
-      return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: Math.max(0, S.list.filter((d) => d.kind !== 'macro').findIndex((d) => d.id === S.cur)), signals: S.signals, macros: S.macros, files, audio };
+      const audio = await audioFor(JSON.stringify([files, S.macros]));
+      return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: Math.max(0, S.list.filter((d) => d.kind !== 'macro').findIndex((d) => d.id === S.cur)), signals: S.signals, macros: S.macros, folders: S.folders, files, audio };
     },
     toDataURL,
     /* เปิดไฟล์จากเครื่อง (.snode / .snproj / .snui / .json) — ใช้ตอนดับเบิลคลิกไฟล์ในแอปที่ติดตั้งแล้ว */
-    async openFile(file) {
-      const { data, kind } = await window.SN_FILE.decode(file);
-      if (kind === 'project') return window.SN_SHELL.importProject(data);
-      if (kind === 'ui') return window.SN_SHELL.importUi(data);
+    async openFile(file, handle) {                     // handle = ตัวชี้ไฟล์ (ถ้ามี) → กดบันทึกแล้วทับไฟล์นี้ได้เลย
+      const { data, kind } = await window.SN_FILE.decode(file), K = keys();
+      const h = handle && window.SN_FILE.canOver && /\.(snode|snproj|snui)$/i.test(file.name) ? handle : null;
+      if (kind === 'pack') { window.SN_HUB.importFile(data, kind, file.name); return true; }
+      if (kind === 'project') { if (!window.SN_SHELL.importProject(data)) return false; K.set('project', h); return true; }
+      if (kind === 'ui') { if (!window.SN_SHELL.importUi(data)) return false; K.set('ui', h); return true; }
       if (!data || !Array.isArray(data.nodes)) throw new Error('bad');
-      return window.SN_SHELL.newDoc(window.SN_FILE.baseOf(file.name), data);
+      const id = window.SN_SHELL.newDoc(window.SN_FILE.baseOf(file.name), data);
+      K.set('doc:' + id, h);
+      return id;
     },
     /* ไฟล์ UI แยก (.snui): บันทึก / เปิด (แทนที่ไฟล์ UI เดิม เพราะมีได้ไฟล์เดียวต่อโปรเจกต์) */
-    async exportUi() {
-      const d = uiDocNow(); if (!d) return null;
+    async exportUi(as) {
+      if (!uiDocNow()) return null;
       const t = uiTab(); try { const a = t && app(t.id); if (a && a.flush) a.flush(); } catch (e) {}
-      return window.SN_FILE.save(uiDocNow(), 'ui', (S.project || 'SoundNode') + ' - UI');
+      return window.SN_FILE.saveTo(() => uiDocNow(), 'ui', (S.project || 'SoundNode') + ' - UI', 'ui', { as });
+    },
+
+    /* ---------- คลังจุดเชื่อมผสม: โฟลเดอร์ ---------- */
+    folders: () => [...new Set([...S.folders, ...S.macros.map((m) => m.cat || '')])].filter(Boolean).sort((a, b) => a.localeCompare(b, 'th')),
+    addFolder(name) { name = String(name || '').trim().slice(0, 40); if (!name || window.SN_SHELL.folders().includes(name)) return false; S.folders.push(name); persist(); return true; },
+    // เปลี่ยนชื่อโฟลเดอร์ · to ว่าง = ลบโฟลเดอร์ (จุดเชื่อมผสมข้างในย้ายไป “ไม่มีหมวดหมู่” ไม่ถูกลบ)
+    moveFolder(from, to) {
+      to = String(to || '').trim().slice(0, 40);
+      S.folders = [...new Set(S.folders.filter((f) => f !== from).concat(to || []))];
+      S.macros.forEach((m) => { if ((m.cat || '') === from) m.cat = to; });
+      persist(); macroNotify(); renderAll();
+    },
+    // กราฟทุกไฟล์ + กราฟในจุดเชื่อมผสม (ใช้นับว่าใครใช้ตัวแปร/สัญญาณ/จุดเชื่อมผสมอะไรอยู่)
+    graphs: () => [
+      ...S.list.filter((d) => (d.kind || 'graph') === 'graph').map((d) => ({ id: d.id, name: d.name, nodes: dataOf(d).nodes || [] })),
+      ...S.macros.map((m) => ({ macro: m.uid, name: m.name, nodes: (m.graph || {}).nodes || [] })),
+    ],
+    current: () => ({ ...byId(S.cur), app: app(S.cur), win: win(S.cur) }),
+
+    /* ---------- ส่งออก / นำเข้าเฉพาะรายการ (.snpack) ---------- */
+    packDeps(sel) {                                   // สิ่งที่จะใส่ไปด้วยนอกเหนือจากที่เลือก (ชื่อ)
+      const lists = [...S.list.filter((d) => sel.files.includes(d.id)).map((d) => dataOf(d).nodes), ...S.macros.filter((m) => sel.macros.includes(m.uid)).map((m) => (m.graph || {}).nodes)], d = depsOf(lists, S.macros);
+      return { macros: d.macros.filter((m) => !sel.macros.includes(m.uid)).map((m) => m.name), signals: d.signals.filter((n) => !sel.signals.includes(n) && S.signals.some((s) => s.name === n)) };
+    },
+    async buildPack(sel, name) {
+      const files = S.list.filter((d) => sel.files.includes(d.id)).map((d) => ({ name: d.name, named: true, kind: d.kind || 'graph', data: copy(dataOf(d)) }));
+      const picked = S.macros.filter((m) => sel.macros.includes(m.uid));
+      const dep = depsOf([...files.map((f) => f.data.nodes), ...picked.map((m) => (m.graph || {}).nodes)], S.macros);   // ของที่ต้องใช้ตามไปด้วยเสมอ
+      const macros = S.macros.filter((m) => picked.includes(m) || dep.macros.includes(m));
+      const signals = S.signals.filter((s) => sel.signals.includes(s.name) || dep.signals.includes(s.name));
+      return { app: 'SoundNode', kind: 'pack', v: 1, name, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), files, macros: copy(macros), signals: copy(signals), audio: await audioFor(JSON.stringify([files, macros])) };
+    },
+    // ไฟล์ชนิดใดก็ได้ → รูปเดียวกัน { files, macros, signals, audio } เพื่อให้เลือกนำเข้าเฉพาะบางส่วนได้
+    packOf(data, kind, name) {
+      if (kind === 'ui') return { files: [{ name: 'การจัดการ กลุ่มควบคุม UI', kind: 'ui', data }], macros: [], signals: [], audio: {} };
+      if (kind === 'graph') { if (!data || !Array.isArray(data.nodes)) throw new Error('bad'); return { files: [{ name, kind: 'graph', data }], macros: data.macros || [], signals: data.signals || [], audio: {} }; }
+      if (!data || !Array.isArray(data.files)) throw new Error('bad');
+      const arr = (a) => (Array.isArray(a) ? a : []);
+      return { files: arr(data.files).filter((f) => f && f.data).map((f) => ({ name: String(f.name || 'ไฟล์'), kind: f.kind === 'ui' || f.data.kind === 'ui' ? 'ui' : 'graph', data: f.data })), macros: arr(data.macros).filter((m) => m && m.uid), signals: arr(data.signals).filter((s) => s && s.name), audio: data.audio || {} };
+    },
+    async importPack(p, sel) {
+      const files = p.files.filter((f, i) => sel.files.includes(i)), pool = p.macros.map((m) => window.SN_MACRO.norm(copy(m)));
+      const picked = pool.filter((m) => sel.macros.includes(m.uid));
+      const graphs = files.filter((f) => f.kind === 'graph' && Array.isArray(f.data.nodes));
+      const dep = depsOf([...graphs.map((f) => f.data.nodes), ...picked.map((m) => m.graph.nodes)], pool);
+      await putAudio(p.audio, JSON.stringify([files.map((f) => f.data), picked, dep.macros]));
+      // แท็บตัวจัดการจุดเชื่อมที่เปิดนิยามเดิมค้างไว้: ปิดกรอบก่อนแทนที่ (ตอนปิดมันบันทึกของเก่า) แล้วโหลดใหม่
+      const editing = S.list.filter((d) => d.kind === 'macro' && picked.some((m) => m.uid === d.mid));
+      editing.forEach((d) => shut(d.id));
+      // ที่เลือกเอง: มีอยู่แล้ว = แทนที่ · ที่ตามมาเพราะจำเป็น: เพิ่มเฉพาะที่ยังไม่มี
+      picked.forEach((m) => { const i = S.macros.findIndex((x) => x.uid === m.uid); if (i < 0) S.macros.push(m); else S.macros[i] = m; });
+      dep.macros.forEach((m) => { if (!S.macros.some((x) => x.uid === m.uid)) S.macros.push(m); });
+      editing.forEach((d) => { d.name = picked.find((m) => m.uid === d.mid).name; if (d.id === S.cur) frameFor(d.id).classList.add('on'); });
+      persist(); macroNotify();
+      const sigs = S.signals.slice();
+      p.signals.forEach((s) => { const i = sigs.findIndex((x) => x.name === s.name), want = sel.signals.includes(s.name); if (i < 0 && (want || dep.signals.includes(s.name))) sigs.push(s); else if (i >= 0 && want) sigs[i] = s; });
+      window.SN_SHELL.setSignals(sigs);
+      let last = null;
+      graphs.forEach((f) => { const id = newId() + S.list.length; ls.set(DOC(id), f.data); S.list.push({ id, kind: 'graph', name: f.name, named: true }); last = id; });
+      persist(); renderAll(); if (last) show(last);
+      const ui = files.find((f) => f.kind === 'ui'), uiOk = ui ? window.SN_SHELL.importUi(copy(ui.data)) : false;
+      if (uiOk) keys().del('ui');
+      return { graphs: graphs.length, ui: uiOk ? 1 : 0, macros: picked.length, signals: sel.signals.length };
     },
     importUi(data) {
       if (!data || data.kind !== 'ui') return false;
@@ -320,6 +426,7 @@
       }
       const same = JSON.stringify(uiDocNow()) === JSON.stringify(doc);
       if (!same && !confirm(`การทดลอง “${title || ''}” มีจอ UI ของตัวเอง\nแทนที่ไฟล์ “การจัดการ กลุ่มควบคุม UI” ที่มีอยู่ไหม?\n(ไม่แทนที่ = โหลดเฉพาะกราฟ โหนดคุม UI จะหาดัชนีไม่พบ)`)) return false;
+      if (!same) keys().del('ui');                      // จอใหม่ ไม่ใช่ไฟล์เดิมแล้ว → ห้ามบันทึกทับไฟล์ของผู้ใช้
       ls.set(DOC(t.id), doc); UI.doc = doc; UI.rt = UIK.initRt(doc);
       const f = S.frames.get(t.id); if (f && !same) { f._loaded = false; f.src = f.src; }
       uiNotify('doc');
@@ -329,11 +436,9 @@
       if (!p || p.kind !== 'project' || !Array.isArray(p.files) || !p.files.length) return false;
       if (!confirm(`เปิดโปรเจกต์ “${p.name || 'โปรเจกต์'}” (${p.files.length} ไฟล์)\nแท็บที่เปิดอยู่ตอนนี้ทั้งหมดจะถูกปิดและแทนที่ — ตกลงไหม?`)) return false;
       setTimeout(async () => {
-        for (const [k, url] of Object.entries(p.audio || {})) {      // คืนไฟล์เสียงเข้าเครื่อง
-          try { const bytes = await (await fetch(url)).arrayBuffer(); await idbDo('readwrite', (s) => s.put(bytes, k)); } catch (e) {}
-        }
+        await putAudio(p.audio);                                     // คืนไฟล์เสียงเข้าเครื่อง
         for (const id of [...S.frames.keys()]) shut(id);
-        S.list.forEach((d) => ls.del(DOC(d.id)));
+        S.list.forEach((d) => { ls.del(DOC(d.id)); keys().del('doc:' + d.id); }); keys().del('ui');
         UI.doc = null; UI.rt = null;
         S.list = p.files.map((f, i) => {
           const id = newId() + i, ui = f.kind === 'ui' || !!(f.data && f.data.kind === 'ui');
@@ -342,6 +447,7 @@
         S.project = p.name || S.project;
         S.signals = Array.isArray(p.signals) ? p.signals : [];   // ไฟล์ในโปรเจกต์จะเพิ่มนิยามที่ขาดเองตอนเปิด
         S.macros = Array.isArray(p.macros) ? p.macros : [];
+        S.folders = Array.isArray(p.folders) ? p.folders : [];
         show(S.list[clamp(p.cur | 0, 0, S.list.length - 1)].id);
       }, 0);
       return true;
