@@ -52,6 +52,8 @@
   /* ---------- รัน / หยุด ----------
    * หยุดอยู่ = ไม่คำนวณ ไม่มีอีเวนต์ ไม่มีเสียง (แก้กราฟได้ตามปกติ) · รัน = เริ่มใหม่จากอีเวนต์ “เริ่มทำงาน” */
   let running = false, settle = 0;
+  let measured = null;                                     // ลายเซ็นของกราฟตอนหยุดครั้งล่าสุด → รู้ว่าผลวัดบนจอยังตรงกับกราฟไหม
+  const graphSig = () => JSON.stringify([[...state.nodes.values()].filter((n) => n.type !== 'note').map((n) => [n.id, n.type, n.params]), state.conns.map((c) => [c.from, c.fp, c.to, c.tp])]);
   const STOPPED = 'หยุดอยู่ — กด ▶ รัน (Space) ก่อน';
   const touch = () => { settle = 60; };                    // แก้กราฟขณะหยุด → วาดจอ/ป้ายบนโหนดใหม่ช่วงสั้น ๆ แล้วนิ่ง
   const wakeAudio = () => { if (running && ctx.state !== 'running') ctx.resume(); };
@@ -66,7 +68,7 @@
         if (on) n._next = null;
         else if (n.audio.runReset) try { n.audio.runReset(); } catch (e) { console.error(e); }
       }
-      if (!on) checkRefs();
+      if (!on) { checkRefs(); measured = graphSig(); if (rec.on) stopRec(); }   // กดหยุดขณะอัด WAV → บันทึกส่วนที่อัดไว้
       touch();
     }
     if (on) ctx.resume(); else ctx.suspend();
@@ -2135,7 +2137,7 @@
     else if (e.key === ']') setPanels(panels.left, !panels.right);
     else if (e.key === '\\') toggleFull();
     else if (k === 'r') (rec.on ? stopRec() : startRec());
-    else if (k === 'p') openReport();
+    else if (k === 'p') withMeasure('รายงานการทดลอง', openReport);
     else if (k === 'v') showVars(varWin.hidden);
     else if (e.key === 'Escape') { closeMenu(); closePop(); closeHelp(); selectOnly(null); }
     else if (e.key === ' ') { e.preventDefault(); if (!e.repeat) setRun(!running); }
@@ -2270,6 +2272,37 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
+  /* ---------- การส่งออกที่ต้องใช้ผลวัดจากกราฟที่รันแล้ว (ภาพจอวิเคราะห์ · รายงาน) ---------- */
+  const MEASURE_S = 2;
+  const needRun = () => state.nodes.size > 0 && !running && measured !== graphSig();
+  let asking = false;
+  async function withMeasure(what, fn) {
+    if (asking) return;
+    if (!needRun()) return fn();
+    asking = true;
+    try {
+      const pick = await new Promise((ok) => {
+        const d = el('dialog', 'askrun', `<b>${measured == null ? 'ยังไม่มีผลวัด' : 'กราฟถูกแก้หลังจากรันครั้งล่าสุด'}</b>
+          <p>${what}ใช้ค่าและภาพบนจอที่ได้จากการรัน ${measured == null ? 'ตอนนี้จอยังว่างอยู่' : 'ผลที่เห็นอยู่อาจไม่ตรงกับกราฟปัจจุบัน'}</p>
+          <p class="sub">ถ้าต้องพูดใส่ไมค์ กดปุ่ม หรือรอให้ถึงจังหวะที่ต้องการ ให้ยกเลิก แล้วกด ▶ รัน เอง จากนั้นส่งออกได้ทั้งขณะรันและหลังกดหยุด</p>
+          <div><button data-v="">ยกเลิก</button><button data-v="now">ส่งออกเลย</button><button data-v="run" class="pri">▶ รัน ${MEASURE_S} วินาทีแล้วส่งออก</button></div>`);
+        let v = '';
+        d.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { v = b.dataset.v; d.close(); } });
+        d.addEventListener('keydown', (e) => e.stopPropagation()); d.addEventListener('keyup', (e) => e.stopPropagation());
+        d.addEventListener('close', () => { d.remove(); ok(v); });
+        document.body.appendChild(d); d.showModal(); d.querySelector('.pri').focus();
+      });
+      if (!pick || closed) return;
+      if (pick === 'now') return await fn();
+      const run = (setRun(true), env.runId);
+      toast('▶ กำลังรันเพื่อเก็บผลวัด…');
+      await new Promise((r) => setTimeout(r, MEASURE_S * 1000));
+      if (closed) return;
+      const mine = () => running && env.runId === run;       // ผู้ใช้กดหยุด/รันใหม่เองระหว่างนี้ → ไม่ไปยุ่งกับสถานะ
+      try { await fn(); } finally { if (mine() && !rec.on) setRun(false); }
+    } finally { asking = false; }
+  }
+
   /* ---------- อัดเสียงจากเอาต์พุตหลัก (หลังตัวจำกัดเสียง = เสียงที่ได้ยินจริง) ---------- */
   const rec = { on: false, chunks: [[], []], len: 0, sp: null, sink: null, timer: null };
   const REC_MAX_S = 600;
@@ -2277,6 +2310,7 @@
   const fmtDur = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
   function startRec() {
     if (rec.on) return;
+    rec.auto = !running;                                   // อัดตอนหยุดอยู่ → รันให้ และหยุดให้เมื่ออัดเสร็จ
     if (!running) setRun(true); else wakeAudio();
     rec.chunks = [[], []]; rec.len = 0;
     rec.sp = ctx.createScriptProcessor(4096, 2, 2);
@@ -2299,6 +2333,8 @@
     rec.on = false; clearInterval(rec.timer); document.body.classList.remove('recording'); recPill.hidden = true;
     try { limiter.disconnect(rec.sp); } catch (e) {}
     rec.sp.disconnect(); rec.sink.disconnect(); rec.sp.onaudioprocess = null;
+    if (rec.auto && running) setRun(false);
+    rec.auto = false;
     const secs = rec.len / ctx.sampleRate;
     if (discard) { log('ยกเลิกการอัดเสียง', 'sys'); return; }
     if (secs < 0.2) { toast('ยังไม่มีเสียงที่อัดไว้ — กด ▶ รัน (Space) แล้วลองใหม่'); return; }
@@ -2607,12 +2643,13 @@ window.addEventListener('load', function () {
         bt.append(el('span', 'xi', icon), document.createTextNode(text)); if (hint) bt.appendChild(el('kbd', '', hint));
         bt.addEventListener('click', () => { closePop(); fn(); }); list.appendChild(bt);
       };
+      const tag = needRun() ? 'ต้องรันก่อน' : '';
       if (rec.on) item('⏹', 'หยุดอัดและบันทึก WAV', 'R', () => stopRec(), '#f0584e');
-      else item('⏺', 'อัดเสียงเป็น WAV', 'R', startRec, '#f0584e');
+      else item('⏺', running ? 'อัดเสียงเป็น WAV' : 'รันและอัดเสียงเป็น WAV', 'R', startRec, '#f0584e');
       item('🖼', 'ภาพกราฟโหนด PNG', '', () => exportPng(), '#7f9cff');
       if (state.sel.size) item('🖼', `เฉพาะ ${state.sel.size} โหนดที่เลือก PNG`, '', () => exportPng([...state.sel]), '#7f9cff');
-      if ([...state.nodes.values()].some((n) => n.view)) item('📈', 'ภาพจอวิเคราะห์ PNG', '', exportScopes, '#8ea3bb');
-      item('📄', 'รายงานการทดลอง (PDF)', 'P', openReport, '#a6d34a');
+      if ([...state.nodes.values()].some((n) => n.view)) item('📈', 'ภาพจอวิเคราะห์ PNG', tag, () => withMeasure('ภาพจอวิเคราะห์', exportScopes), '#8ea3bb');
+      item('📄', 'รายงานการทดลอง (PDF)', tag || 'P', () => withMeasure('รายงานการทดลอง', openReport), '#a6d34a');
       item('💾', 'ไฟล์การทดลอง .snode', 'Ctrl+S', () => exportFile(), '#9a9aa6');
       p.appendChild(list);
     });

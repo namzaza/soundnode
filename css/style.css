@@ -310,6 +310,15 @@ body.shell { margin: 0; overflow: hidden; background: #151518; }
 #canvas.flow .flowline.v { stroke: rgba(255, 255, 255, .7); stroke-width: 1.8; stroke-dasharray: 0 9; animation-duration: .9s; }
 #canvas.flow .wg.idle .flowline { animation-play-state: paused; opacity: .15; }
 #canvas.flow .wg.idle .wire { opacity: .35; }
+/* ถามก่อนส่งออกสิ่งที่ต้องใช้ผลจากการรัน */
+.askrun { width: min(440px, calc(100vw - 32px)); padding: 20px; border: 1px solid #3a3a43; border-radius: 12px; background: #1e1e23; color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; }
+.askrun::backdrop { background: rgba(0, 0, 0, .5); }
+.askrun b { font-size: 15px; }
+.askrun p { margin: 8px 0 0; } .askrun .sub { color: var(--muted); }
+.askrun div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.askrun button { min-height: 34px; padding: 0 14px; border: 1px solid #3a3a43; border-radius: 7px; background: #2a2a31; color: inherit; font: inherit; cursor: pointer; }
+.askrun button:hover { background: #34343c; }
+.askrun .pri { border-color: #63772a; background: #333c18; color: var(--c-source); font-weight: 600; } .askrun .pri:hover { background: #3f4a1e; }
 /* หยุดอยู่: ไม่มีอะไรไหลบนเส้น */
 #canvas.stopped .flowline { display: none !important; }
 @keyframes flow { to { stroke-dashoffset: -30; } }

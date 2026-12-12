@@ -353,7 +353,7 @@
         inputs: [inp], outputs: [out],
         // ชื่อ recStart/recStop: ห้ามใช้ start() เพราะแอปเรียก start(t) ของทุกโหนดตอนซิงก์เฟส
         recStart(max, done) { R.chunks = [[], []]; R.len = 0; R.max = clamp(+max || 5, 0.2, 600); R.done = done; R.on = true; },
-        recStop: finish,
+        recStop: finish, runReset() { if (R.on) finish(); },   // หยุดกราฟขณะบันทึก → เก็บส่วนที่บันทึกไว้
         info: () => ({ on: R.on, t: R.len / ctx.sampleRate, max: R.max, file: R.file, dur: R.dur, saving: R.saving, running: ctx.state === 'running' }),
         download() {
           if (!R.bytes) { env.toast('ยังไม่มีเสียงที่บันทึก'); return; }
