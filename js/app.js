@@ -16,6 +16,9 @@
   // แท็บ “ตัวจัดการจุดเชื่อม”: กราฟข้างในของจุดเชื่อมผสม (uid ของนิยาม)
   const MACRO = (() => { try { const d = SH && SH.get && SH.get(DOC_ID); return d && d.kind === 'macro' ? d.mid : null; } catch (e) { return null; } })();
   if (MACRO) document.documentElement.classList.add('macro-mode');
+  // ไฟล์ “ควบคุมบอร์ด”: ไม่มีโหนดเสียง มีโหนดขาบอร์ดแทน · คุยกับไฟล์เสียงด้วยสัญญาณ
+  const BOARD = (() => { try { const d = SH && SH.get && SH.get(DOC_ID); return !!d && d.kind === 'board'; } catch (e) { return false; } })();
+  if (BOARD) document.documentElement.classList.add('board-mode');
 
   const DEFS = window.SN_DEFS, CATS = window.SN_CATS, FAMS = window.SN_FAMS, PRESETS = window.SN_PRESETS, INTRO = window.SN_INTRO, fmtV = window.SN_fmtV, nice = window.SN_nice;
   const fmtAny = (v) => (Array.isArray(v) ? nice(v) : fmtV(v));
@@ -68,12 +71,15 @@
         if (on) n._next = null;
         else if (n.audio.runReset) try { n.audio.runReset(); } catch (e) { console.error(e); }
       }
+      if (BOARD) { if (on) { runAt = performance.now(); varStart = state.vars.map((v) => [v, v.value]); syncPins(); checkRefs(); } else { if (PINS) { PINS.stop(); pinSig = ''; } (varStart || []).forEach(([v, x]) => { v.value = x; }); varStart = null; varsDirty = true; } }   // ไฟล์บอร์ด: ตัวแปรกลับเป็นค่าเริ่มต้นทุกครั้งที่หยุด เหมือนเปิดบอร์ดใหม่
       if (!on) { checkRefs(); measured = graphSig(); if (rec.on) stopRec(); }   // กดหยุดขณะอัด WAV → บันทึกส่วนที่อัดไว้
       touch();
     }
     if (on) ctx.resume(); else ctx.suspend();
     updatePower();
   }
+  // ผู้ใช้กดรัน/หยุดเอง → ไฟล์ที่คู่กัน (ควบคุมบอร์ด ↔ กราฟเสียง) ทำตามด้วย
+  function userRun(on) { if (SH && SH.pairRun) SH.pairRun(DOC_ID, on); if (!SH || !SH.pairRun) setRun(on); }
 
   /* ================= สถานะ ================= */
   const canvas = $('#canvas'), world = $('#world'), wg = $('#wg'), wl = $('#wl'), tmp = $('#tmp'), menu = $('#menu'), pop = $('#pop');
@@ -89,7 +95,51 @@
     setParam: (n, k, v) => { setParam(n, k, v, true); if (n.ctl[k]) n.ctl[k](v); },
     usedBy: (n) => usedBy(n),
     nodes: () => state.nodes };
-  let varsDirty = false;
+  let varsDirty = false, varStart = null;               // varStart = ค่าเริ่มต้นของตัวแปรตอนกดรัน (ไฟล์บอร์ด)
+
+  /* ---------- บอร์ดของไฟล์นี้ (เฉพาะไฟล์ควบคุมบอร์ด) ----------
+   * bcfg = { dev: 'sim' | รหัสอุปกรณ์, sim: ชนิดบอร์ดจำลอง, pair: รันพร้อมไฟล์คู่ } · PINS = ที่จับบอร์ด (js/devices.js) */
+  const BD = window.SN_BOARD, normBoard = (b) => ({ dev: b && b.dev ? String(b.dev) : 'sim', sim: b && b.sim === 'esp32' ? 'esp32' : 'uno', pair: !(b && b.pair === false) });
+  const BN = window.SN_BOARDNODES; if (BOARD) BN.trim();
+  let runAt = 0, bcfg = normBoard(null), PINS = null, pinMap = {}, pinBad = new Set(), pinSig = '', pinOpts = '';
+  function openBoard() {                                 // เลือกบอร์ดใหม่ / รายการอุปกรณ์เปลี่ยน
+    if (!BOARD || !SH.devices || closed) return;
+    SH.devices.pinsFree(DOC_ID, bcfg.dev === 'sim' ? 'sim@' + DOC_ID : bcfg.dev);
+    PINS = SH.devices.pins(DOC_ID, bcfg); pinSig = ''; syncPins(); touch();
+  }
+  // โหมดของขามาจากโหนดที่ใช้ขานั้น → ส่งให้บอร์ดเฉพาะเมื่อเปลี่ยน
+  function syncPins() {
+    const m = {}, bad = new Set();
+    for (const n of state.nodes.values()) for (const [raw, md] of DEFS[n.type].pins ? DEFS[n.type].pins(n) : []) { const p = BD.pinName(raw); if (!p) continue; if (m[p] && m[p] !== md) bad.add(p); else m[p] = md; }
+    pinMap = m; pinBad = bad;
+    const os = JSON.stringify([PINS && PINS.type(), bcfg.sim, [...state.nodes.values()].map((n) => DEFS[n.type].board && n.params.mode)]);
+    if (os !== pinOpts) { pinOpts = os; for (const n of state.nodes.values()) if (DEFS[n.type].board && n.refreshDev) n.refreshDev(); }   // ชนิดบอร์ดหรือแบบเปลี่ยน → รายการขาเปลี่ยน
+    if (!running || !PINS) return;
+    const t = PINS.type(), ok = {}; for (const p in m) if (!BD.pinError(t, p, m[p], m)) ok[p] = m[p];
+    const sig = JSON.stringify(ok); if ((sig !== pinSig || PINS.owner() !== DOC_ID) && PINS.use(ok)) pinSig = sig;
+  }
+  const pinClash = (p) => (p && pinBad.has(p) ? `ขา ${p} ถูกใช้สองแบบในไฟล์นี้ — เลือกแบบให้ตรงกัน หรือย้ายขา` : null);
+  if (BOARD) window.SN_BOARDCTX = { doc: DOC_ID, pins: () => PINS, modes: () => pinMap, clash: pinClash, nameOf: (id) => (SH.get(id) || {}).name || 'อื่น', since: () => (running ? Math.floor(performance.now() - runAt) : 0) };
+  function receivePin(pin, val) { if (!closed && running && busEvents.length < 190) env.emit('pin', { pin, val }); }
+  // โหนดที่ใช้ได้ในไฟล์ชนิดนี้ (ไฟล์บอร์ด: เฉพาะสิ่งที่บอร์ดทำได้ — BN.OK)
+  function fits(type, depth = 0) {
+    const d = DEFS[type]; if (!d) return false;
+    if (!BOARD) return !d.board;
+    if (d.mc) { const m = depth < 8 && macroGet(d.mc); return !!m && (m.graph.nodes || []).every((n) => /^mc_(in|out)$/.test(n.type) || fits(n.type, depth + 1)); }
+    return BN.OK.has(type);
+  }
+  // ไฟล์บอร์ดที่มีโหนดหรือตัวแปรซึ่งบอร์ดทำไม่ได้ (เช่น สร้างไว้ก่อนมีขอบเขตนี้) → ยังเปิดได้ แต่โหนดขึ้นสีแดงและไม่ทำงาน
+  const keepOld = (type) => { const d = DEFS[type]; return BOARD && !!d && !(d.inputs || []).length && !(d.outputs || []).length; };
+  function limitError(n) {
+    if (!BOARD) return null;
+    if (!fits(n.type)) { const alt = BN.INSTEAD[n.type]; return DEFS[n.type].mc ? 'ข้างในมีโหนดที่บอร์ดทำไม่ได้' : 'บอร์ดทำโหนดนี้ไม่ได้' + (alt ? ` — ใช้ “${DEFS[alt].title}” แทน` : /^list_|^table$/.test(n.type) ? ' — บอร์ดไม่มีที่พอเก็บรายการ' : ''); }
+    if (VAR_NODES.includes(n.type)) { const v = state.vars.find((x) => x.name === n.params.name); if (v && !BN.VARS.includes(v.type)) return `ตัวแปร “${v.name}” เป็น${TYPES[v.type].name} — บอร์ดเก็บได้เฉพาะทศนิยม จำนวนเต็ม และจริง/เท็จ`; }
+    if (isSigNode(n)) { const s = sigDef(n.params.name), p = s && s.params.find((x) => !['any', ...BN.VARS].includes(x.type)); if (p) return `พารามิเตอร์ “${p.name}” ของสัญญาณนี้เป็น${TYPES[p.type] ? TYPES[p.type].name : 'ข้อมูล'} — บอร์ดรับส่งได้เฉพาะตัวเลข`; }
+    if (n.type === 'random2' && n.params.mode === 'pick') return 'บอร์ดไม่มีรายการให้สุ่มหยิบ — วางโหนดสุ่มทศนิยมใหม่';
+    if (n.type === 'convert' && !BN.CONV_OK.includes(n.params.to)) return 'บอร์ดแปลงเป็นประเภทนี้ไม่ได้';
+    return null;
+  }
+  const misfit = () => (BOARD ? 'บอร์ดทำโหนดนี้ไม่ได้ — วางในไฟล์เสียง แล้วคุยกันด้วยโหนด “ส่งสัญญาณ”' : 'โหนดของบอร์ดใช้ได้ในไฟล์ “ควบคุมบอร์ด” (ปุ่ม + ที่แถบแท็บ) — คุยกับไฟล์นี้ด้วยโหนด “ส่งสัญญาณ”');
 
   // ค่าในรายการ: ตัวเลข หรือข้อความ (เช่น ชื่อไฟล์เสียง)
   function listItem(a) {
@@ -267,7 +317,7 @@
   }
   // ผู้ใช้ปรับค่าตัวแปรเองที่หน้าต่างตัวแปร → เกิดอีเวนต์ “ตัวแปรเปลี่ยน” ด้วย
   function userSetVar(v, x) {
-    const old = v.value; v.value = x;
+    const old = v.value; v.value = x; const st = varStart && varStart.find((o) => o[0] === v); if (st) st[1] = x;
     if (old !== x) varEvents.push({ name: v.name, old, now: x });
   }
 
@@ -276,6 +326,7 @@
 
   function addNode(type, x, y, params = {}, opt = {}) {
     const def = DEFS[type]; if (!def) return null;
+    if (!fits(type) && !(opt.old && keepOld(type))) { toast(misfit()); return null; }
     const p = {};
     def.params.forEach((d) => { p[d.key] = cloneVal(params[d.key] !== undefined ? params[d.key] : d.def); });
     if (def.init) def.init(p, params);   // ปรับค่าจากไฟล์รุ่นก่อน (เช่น เดาประเภทสมาชิกของรายการ)
@@ -574,7 +625,7 @@
     const def = DEFS[n.type], t0 = PERF ? nowMs() : 0;
     const inactive = applyInputs(n);
     if (def.compute) {
-      if (inactive) n.vout = n.vout.map(() => null);
+      if (inactive || n._limit) n.vout = n.vout.map(() => null);
       else { try { n.vout = def.compute(n, t, env); } catch (e) { n.vout = n.vout.map(() => 0); } }
     }
     if (PERF) perfAdd(n, nowMs() - t0);
@@ -589,7 +640,7 @@
       if (tick % 6 === 0 && n.readout && def.readout) n.readout.innerHTML = n.inactive ? '<span class="na">สาขานี้ไม่ทำงาน</span>' : def.readout(n);
     }
     runEvents();
-    if (tick % 6 === 0) { syncVarsUI(); checkRefs(); }
+    if (tick % 6 === 0) { syncVarsUI(); if (BOARD) syncPins(); checkRefs(); }
     if (tick % 10 === 0) renderLocals();
   }
 
@@ -612,7 +663,8 @@
   }
   function checkRefs() {
     for (const n of state.nodes.values()) {
-      const msg = running ? refError(n) : null; if (msg === (n._refErr || null) && (!msg || n.errEl.isConnected)) continue;
+      n._limit = limitError(n);
+      const msg = n._limit || (running ? refError(n) : null); if (msg === (n._refErr || null) && (!msg || n.errEl.isConnected)) continue;
       const fresh = msg && msg !== n._refErr; n._refErr = msg;
       n.el.classList.toggle('bad', !!msg);
       if (!msg) { if (n.errEl) n.errEl.remove(); continue; }
@@ -629,6 +681,7 @@
   let steps = 0, stamp = 0, overflowAt = 0, startPending = false;
 
   function fire(n, out) {
+    if (n._limit) return;                                  // โหนดที่บอร์ดทำไม่ได้ ไม่ทำงาน
     const p = 'x' + out;
     for (const c of state.conns.slice()) if (c.kind === 'x' && c.from === n.id && c.fp === p) {
       c._t = nowMs();
@@ -642,6 +695,7 @@
       return;
     }
     if (orderDirty) computeOrder();
+    if (n._limit) return;
     const def = DEFS[n.type];
     stamp++; env.pulling = true;
     try { pull(n, 0); } finally { env.pulling = false; }
@@ -723,6 +777,7 @@
   function devsUsed(lists) {
     const ids = new Set(); let any = false;
     lists.forEach((L) => L.forEach((n) => { const d = DEFS[n.type] && DEFS[n.type].params.some((x) => x.kind === 'devsel') && (n.params || n.p || {}).dev; if (d) ids.add(d); else if (d === '' && n.type === 'ev_device') any = true; }));
+    if (BOARD && bcfg.dev !== 'sim') ids.add(bcfg.dev);
     return SH.devices.defs().filter((d) => any || ids.has(d.id) || ids.has(d.name));
   }
   function serialize(forHistory) {
@@ -732,6 +787,7 @@
     const devs = forHistory || !SH || !SH.devices ? [] : devsUsed([[...state.nodes.values()], ...mcs.map((m) => m.graph.nodes || [])]);
     return {
       app: 'SoundNode', v: 4, author: 'น้ำ กรวิชญ์', preset: state.preset,
+      ...(BOARD ? { kind: 'board', board: { ...bcfg } } : {}),
       ...(used.length && !forHistory ? { signals: used.map(normSig) } : {}),
       ...(mcs.length ? { macros: mcs } : {}),
       ...(devs.length ? { devices: devs } : {}),
@@ -848,7 +904,7 @@
     ftList.innerHTML = '';
     tabs.forEach((d, i) => {
       const on = d.cur;
-      const t = el('div', 'ftab' + (on ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : d.kind === 'macro' ? ' macro' : ''));
+      const t = el('div', 'ftab' + (on ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind && d.kind !== 'graph' ? ' ' + d.kind : ''));
       t.title = (d.live ? '● กำลังทำงานอยู่' : d.loaded ? '● เปิดอยู่ แต่หยุดไว้ (กด ▶ รัน)' : 'ยังไม่ได้เปิด — คลิกเพื่อเปิด')
         + ' — ' + d.name + (on ? ' · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ' : '');
       t.innerHTML = '<i class="run"></i><span class="ftn"></span><button class="ftx" title="ปิดแท็บ">×</button>';
@@ -918,12 +974,13 @@
     for (const [name, c] of auto) sigIn.push({ name, params: Array.from({ length: c }, (_, i) => ({ name: 'ค่า ' + (i + 1), type: 'any' })) });
     mergeSigDefs(sigIn);
     if (Array.isArray(data.devices) && SH && SH.devices) SH.devices.merge(data.devices);   // อุปกรณ์ที่ไฟล์นี้ใช้
+    if (BOARD) { const b = normBoard(data.board), same = PINS && JSON.stringify(b) === JSON.stringify(bcfg); bcfg = b; if (!same) openBoard(); }
     // จุดเชื่อมผสมที่ติดมากับไฟล์/การทดลอง → เพิ่มเข้าโปรเจกต์ (ถ้ายังไม่มี) แล้วลงทะเบียนชนิดโหนด
     if (Array.isArray(data.macros) && data.macros.length) macroAdd(data.macros);
     MC.register(macroList());
     const map = {};
     (data.nodes || []).forEach((nd) => {
-      const n = addNode(nd.type, nd.x, nd.y, nd.params || nd.p || {}, { title: nd.title, batch: true, id: nd.id });
+      const n = addNode(nd.type, nd.x, nd.y, nd.params || nd.p || {}, { title: nd.title, batch: true, id: nd.id, old: true });
       if (n) map[nd.id] = n.id;
     });
     (data.conns || []).forEach((c) => {
@@ -1167,7 +1224,7 @@
       // อุปกรณ์ของโปรเจกต์ (เก็บเป็นรหัส เปลี่ยนชื่ออุปกรณ์แล้วโหนดยังใช้ได้) · ต่อสตริงชื่ออุปกรณ์เข้ามาได้
       const sel = el('select', 'dd wide'), DV = SH && SH.devices;
       const fill = () => {
-        const L = DV ? DV.list() : [], on = n.driven.has(d.key), ref = on ? String(n.pe[d.key] ?? '') : n.params[d.key], hit = on && DV ? DV.find(ref) : null, cur = hit ? hit.id : ref;
+        const L = DV ? DV.list().filter((x) => x.kind !== 'board') : [], on = n.driven.has(d.key), ref = on ? String(n.pe[d.key] ?? '') : n.params[d.key], hit = on && DV ? DV.find(ref) : null, cur = hit ? hit.id : ref;
         sel.innerHTML = '';
         const add = (v, t) => { const o = el('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
         if (d.any) add('', '— ทุกอุปกรณ์ USB / ออนไลน์ —');
@@ -1180,6 +1237,22 @@
       sel.addEventListener('change', () => {
         if (sel.value === '__mgr') { fill(); try { window.parent.SN_HUB.open('devices', n.params[d.key]); } catch (e) {} return; }
         setParam(n, d.key, sel.value, true);
+      });
+      r.appendChild(sel);
+    } else if (d.kind === 'pin') {
+      // ขาของบอร์ด: รายการตามชนิดบอร์ดและแบบที่เลือก · ขาอื่นพิมพ์เองได้
+      const sel = el('select', 'dd wide');
+      const fill = () => {
+        const t = (PINS && PINS.type()) || 'other', cur = String(n.params[d.key] ?? ''), L = [...(d.none ? [''] : []), ...BD.pinsFor(t === 'other' ? bcfg.sim : t, d.pmode || n.params.mode)];
+        sel.innerHTML = '';
+        (L.includes(cur) ? L : [cur, ...L]).forEach((p) => { const o = el('option'); o.value = p; o.textContent = p || d.none || '— เลือกขา —'; sel.appendChild(o); });
+        const o = el('option'); o.value = '__own'; o.textContent = 'พิมพ์ชื่อขาเอง…'; sel.appendChild(o); sel.value = cur;
+      };
+      fill(); n.refreshDev = fill; n.ctl[d.key] = fill;
+      sel.addEventListener('change', () => {
+        let v = sel.value;
+        if (v === '__own') { const s = prompt('ชื่อขาตามที่เขียนบนบอร์ด เช่น D9 หรือ A0 (ESP32 ใช้เลข GPIO เช่น D25)', n.params[d.key]); v = s == null ? null : BD.pinName(s); if (s != null && !v) toast('ชื่อขาไม่ถูกต้อง — ใช้แบบ D9 หรือ A0'); }
+        if (v || (d.none && v === '')) { setParam(n, d.key, v, true); syncPins(); } fill();
       });
       r.appendChild(sel);
     } else if (d.kind === 'devsig') {
@@ -1878,7 +1951,7 @@
       bt.addEventListener('click', () => { closeMenu(); paste(pos); });
       menu.appendChild(bt);
     }
-    if (!pending && !MACRO) {
+    if (!pending && !MACRO && !BOARD) {
       const bt = el('button', 'paste mcnew'); bt.style.setProperty('--c', CATS.macro.color);
       bt.append(document.createTextNode('◈ สร้างจุดเชื่อมผสมใหม่…'));
       bt.title = 'โหนดที่สร้างเองจากกลุ่มโหนด — แก้ไขในแท็บ “ตัวจัดการจุดเชื่อม” (หรือเลือกหลายโหนด → คลิกขวา → รวมเป็นจุดเชื่อมผสม)';
@@ -1917,7 +1990,7 @@
   const LOUPE = '<svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 L16.5 16.5"/></svg>';
   // ซ่อนจากคลังโหนด: จุดเข้า/ออก (เฉพาะแท็บจุดเชื่อมผสม) · นิยามที่ถูกลบ · โหนดผสมที่จะซ้อนตัวเอง · โหนดที่มีได้ตัวเดียวแล้วมีอยู่
   const libHidden = (k, d) => (d.hidden && !(d.hidden === 'macro' && MACRO)) || (MACRO && d.mc && MC.uses(d.mc, MACRO))
-    || (d.unique && [...state.nodes.values()].some((n) => n.type === k));
+    || !fits(k) || (d.unique && [...state.nodes.values()].some((n) => n.type === k));
   function nodeLibrary(opt) {
     const KEY = 'soundnode.lib.' + opt.key;
     let open;
@@ -2017,7 +2090,7 @@
       if (!fmenu.hidden) { fmenu.hidden = true; return; }
       fmenu.innerHTML = '';
       TOPICS.forEach((t) => {
-        const cnt = Object.entries(DEFS).filter(([k, d]) => (!t.types || t.types.includes(k)) && (!opt.filter || opt.filter(k, d))).length;
+        const cnt = Object.entries(DEFS).filter(([k, d]) => !libHidden(k, d) && (!t.types || t.types.includes(k)) && (!opt.filter || opt.filter(k, d))).length;
         if (!cnt && t.types) return;
         const b = el('button', 'lft' + (t.id === libTopic ? ' on' : ''), `<span class="pi"></span><span class="pn"></span><span class="pc">${cnt}</span>`);
         b.querySelector('.pi').textContent = t.icon || ''; b.querySelector('.pn').textContent = t.name;
@@ -2043,15 +2116,14 @@
     const old = $('#paltabs'); if (old) old.remove();
     leftLib = nodeLibrary({
       key: 'left',
-      onPick(type) {
-        const r = canvas.getBoundingClientRect();
-        const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
-        const jitter = (state.nodes.size % 5) * 16;
-        const n = addNode(type, c.x - 105 + jitter, c.y - 70 + jitter);
-        if (n) selectOnly(n.id);
-      },
+      onPick: addCenter,
     });
     pal.appendChild(leftLib.el);
+  }
+  function addCenter(type) {                              // เพิ่มโหนดกลางพื้นที่กราฟ
+    const r = canvas.getBoundingClientRect(), c = toWorld(r.left + r.width / 2, r.top + r.height / 2), jitter = (state.nodes.size % 5) * 16;
+    const n = addNode(type, c.x - 105 + jitter, c.y - 70 + jitter);
+    if (n) selectOnly(n.id);
   }
   function closeMenu() { menu.hidden = true; }
   document.addEventListener('pointerdown', (e) => {
@@ -2136,12 +2208,13 @@
     else if (e.key === '[') setPanels(!panels.left, panels.right);
     else if (e.key === ']') setPanels(panels.left, !panels.right);
     else if (e.key === '\\') toggleFull();
+    else if (BOARD && (k === 'r' || k === 'p')) return;         // ไฟล์ควบคุมบอร์ดไม่มีเสียงให้อัดหรือทำรายงาน
     else if (k === 'r') (rec.on ? stopRec() : startRec());
     else if (k === 'p') withMeasure('รายงานการทดลอง', openReport);
     else if (k === 'v') showVars(varWin.hidden);
     else if (e.key === 'Escape') { closeMenu(); closePop(); closeHelp(); selectOnly(null); }
-    else if (e.key === ' ') { e.preventDefault(); if (!e.repeat) setRun(!running); }
-    else if (/^[0-9]$/.test(e.key)) { const P = PRESETS[e.key === '0' ? 9 : +e.key - 1]; if (P) applyPreset(P.id); }
+    else if (e.key === ' ') { e.preventDefault(); if (!e.repeat) userRun(!running); }
+    else if (!MACRO && !BOARD && /^[0-9]$/.test(e.key)) { const P = PRESETS[e.key === '0' ? 9 : +e.key - 1]; if (P) applyPreset(P.id); }
   });
 
   /* ================= แถบเครื่องมือล่าง ================= */
@@ -2801,7 +2874,7 @@ window.addEventListener('load', function () {
       r.innerHTML = `
         <div class="vr1"><span class="vix" title="ลำดับตัวแปร">${idx + 1}</span><input class="vn" spellcheck="false" title="ชื่อตัวแปร">
           <button class="vgear" title="โหมดตั้งค่าตัวแปร">⚙</button><button class="vx" title="ลบตัวแปร">×</button></div>
-        <div class="vrow"><select class="dd vt" title="ประเภทข้อมูลของตัวแปร">${VAR_TYPES.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select><span class="vval"></span><span class="vu"></span></div>
+        <div class="vrow"><select class="dd vt" title="ประเภทข้อมูลของตัวแปร">${VAR_TYPES.filter(([k]) => !BOARD || BN.VARS.includes(k) || k === v.type).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select><span class="vval"></span><span class="vu"></span></div>
         <div class="vr2"></div>
         <div class="vitems"></div>
         <div class="vset">
@@ -2970,6 +3043,7 @@ window.addEventListener('load', function () {
     }
     // ลากไฟล์เสียงจากเครื่องมาวาง → สร้างโหนด “ไฟล์เสียง” (วางบนโหนดไฟล์เสียงเดิม = เปลี่ยนไฟล์)
     const files = [...(e.dataTransfer.files || [])].filter((f) => /^audio\//.test(f.type) || /\.(mp3|wav|ogg|m4a|flac|aac|webm)$/i.test(f.name));
+    if (files.length && BOARD) { toast(misfit()); return; }
     if (files.length) {
       const hitEl = e.target.closest && e.target.closest('.node');
       const hit = hitEl && [...state.nodes.values()].find((o) => o.el === hitEl && o.type === 'file');
@@ -2996,6 +3070,7 @@ window.addEventListener('load', function () {
 
   /* ================= แผงขวา: คำอธิบายฟิสิกส์ ================= */
   function renderInfo() {
+    if (BOARD) { renderBoardPanel(); return; }
     if (MACRO) { renderPortPanel(); return; }             // แท็บตัวจัดการจุดเชื่อม: แผงขวา = ตั้งค่าข้อต่อ
     const P = PRESETS.find((p) => p.id === state.preset);
     const info = P ? P.info : INTRO, title = P ? P.title : INTRO.title;
@@ -3023,13 +3098,14 @@ window.addEventListener('load', function () {
   }
 
   function applyPreset(id) {
-    const P = PRESETS.find((p) => p.id === id); if (!P) return;
+    const P = PRESETS.find((p) => p.id === id); if (!P || BOARD || MACRO) return;
     flushPendingSave();
     if (SH && !SH.player) window.SN_FILE.handles.del('doc:' + DOC_ID);   // เนื้อหาใหม่ทั้งหมด → ไม่บันทึกทับไฟล์เดิมของผู้ใช้
     state.preset = id;
     // การทดลองที่มีจอ UI ของตัวเอง → ใส่ไฟล์ “การจัดการ กลุ่มควบคุม UI” ก่อน แล้วเปิดจอ UI ลอยให้เห็นทันที
     const withUi = !!(P.ui && SH && SH.presetUi && SH.presetUi(P.ui, P.title));
     loadGraph(P, { label: 'โหลดการทดลอง “' + P.title + '”' });
+    if (P.board && SH && SH.presetBoard) SH.presetBoard(P.board, P.id);      // ไฟล์ควบคุมบอร์ดที่คู่กัน → อีกแท็บ
     if (withUi) setTimeout(() => showUiWin(true), 0);
     renderInfo(); markPreset();
     requestAnimationFrame(() => { fitView(); });
@@ -3052,7 +3128,7 @@ window.addEventListener('load', function () {
     renderTabs();
   }
   ctx.onstatechange = () => { if (!running && ctx.state === 'running') ctx.suspend(); };   // เบราว์เซอร์เปิดเสียงให้เอง → คงสถานะหยุด
-  btnPower.addEventListener('click', () => { setRun(!running); btnPower.blur(); });
+  btnPower.addEventListener('click', () => { userRun(!running); btnPower.blur(); });
   // รันอยู่แต่เบราว์เซอร์ยังไม่ให้ออกเสียง (เช่น ถูกสั่งรันจากแท็บอื่น) → แตะครั้งถัดไปเปิดเสียง
   window.addEventListener('pointerdown', (e) => {
     if (!btnPower.contains(e.target)) wakeAudio();
@@ -3219,6 +3295,7 @@ window.addEventListener('load', function () {
     const ids = new Set([...state.sel].filter((id) => state.nodes.has(id))); if (!ids.size) return;
     const nodes = [...ids].map((id) => state.nodes.get(id));
     const bad = nodes.find((n) => DEFS[n.type].cat === 'event' || n.type === 'mc_in' || n.type === 'mc_out' || DEFS[n.type].cat === 'note' && false);
+    const pin = nodes.find((n) => DEFS[n.type].board); if (pin) { toast(`รวม “${pin.title}” ไม่ได้ — โหนดขาบอร์ดต้องอยู่ในกราฟหลักของไฟล์ควบคุมบอร์ด`); return; }
     if (bad) { toast(`รวม “${bad.title}” ไม่ได้ — โหนดอีเวนต์ต้องอยู่ในกราฟหลัก (ต่อเส้นขาวเข้าโหนดผสมแทน)`); return; }
     const inside = (id) => ids.has(id), SELF = '\u0000';
     const cin = state.conns.filter((c) => !inside(c.from) && inside(c.to));
@@ -3393,6 +3470,139 @@ window.addEventListener('load', function () {
     paintPreview();
   }
 
+  /* ================= แผงขวาของไฟล์ควบคุมบอร์ด: บอร์ด · ขาที่ใช้ · สัญญาณถึงไฟล์คู่ ================= */
+  const bp = { box: null, sig: {}, live: [], pairs: null, at: -1e9 };
+  function boardSet(o, label) { Object.assign(bcfg, o); openBoard(); paintBoard(); save(label); }
+  function renderBoardPanel() {
+    const box = $('#info'); box.innerHTML = '<div class="bdp"><div data-s="top"></div><div data-s="mem"></div><div data-s="pins"></div><div data-s="ee"></div><div data-s="sig"></div><div data-s="foot"></div></div>';
+    bp.box = box; bp.sig = {}; bp.at = -1e9; paintBoard();
+  }
+  // วาดใหม่เฉพาะส่วนที่เปลี่ยน → ลากแถบเลื่อนของบอร์ดจำลองอยู่ก็ไม่สะดุด
+  function bpPart(k, sig, build) { sig = JSON.stringify(sig); if (bp.sig[k] === sig) return; bp.sig[k] = sig; const e = bp.box.querySelector(`[data-s="${k}"]`); e.innerHTML = ''; build(e); }
+  function paintBoard() {
+    if (!bp.box || !PINS || closed) return; if (!running) checkRefs();
+    syncPins();
+    const D = SH.devices, sim = bcfg.dev === 'sim', st = PINS.state(), type = PINS.type(), mk = (t, c, fn) => { const b = el('button', 'bdb' + (c ? ' ' + c : ''), t); b.addEventListener('click', fn); return b; };
+    const real = D.list().filter((d) => d.kind === 'board');
+    if (nowMs() - bp.at > 900) { bp.at = nowMs(); bp.pairs = SH.pairs ? SH.pairs(DOC_ID) : { out: [], in: [] }; bp.used = {}; real.forEach((d) => { bp.used[d.id] = SH.boardUser ? SH.boardUser(d.id, DOC_ID) : null; }); }
+
+    bpPart('top', [bcfg.dev, bcfg.sim, real.map((d) => [d.id, d.name, bp.used[d.id]]), st], (e) => {
+      e.append(el('div', 'eyebrow', 'ไฟล์ควบคุมบอร์ด'));
+      const sel = el('select', 'dd'); sel.setAttribute('aria-label', 'บอร์ดของไฟล์นี้');
+      const add = (v, t, off) => { const o = el('option'); o.value = v; o.textContent = t; o.disabled = !!off; sel.appendChild(o); };
+      add('sim:uno', 'บอร์ดจำลอง Arduino Uno / Nano'); add('sim:esp32', 'บอร์ดจำลอง ESP32');
+      real.forEach((d) => add(d.id, d.name + (bp.used[d.id] ? ` (ใช้ในไฟล์ “${bp.used[d.id]}”)` : ''), bp.used[d.id] && d.id !== bcfg.dev));
+      if (!sim && !real.some((d) => d.id === bcfg.dev)) add(bcfg.dev, 'บอร์ดที่เลือกไว้ (ไม่พบ)');
+      add('__add', '＋ เพิ่มบอร์ดจริง…');
+      sel.value = sim ? 'sim:' + bcfg.sim : bcfg.dev;
+      sel.addEventListener('change', () => {
+        const v = sel.value;
+        if (v === '__add') { const id = D.add('board'); boardSet({ dev: id }, 'เพิ่มบอร์ดจริง'); firmwareHelp(); }
+        else if (v.startsWith('sim:')) boardSet({ dev: 'sim', sim: v.slice(4) }, 'เลือกบอร์ด'); else boardSet({ dev: v }, 'เลือกบอร์ด');
+      });
+      const lab = el('label', 'bdl', '<span>บอร์ด</span>'); lab.appendChild(sel); e.appendChild(lab);
+      if (sim) { e.append(el('p', 'bdh', 'กดหรือเลื่อนที่ขาเข้าด้านล่างแทนของจริงได้เลย ได้บอร์ดจริงเมื่อไร เปลี่ยนที่ช่องนี้ที่เดียว')); return; }
+      const on = st.st === 'on' || st.st === 'wait', s = el('div', 'bdst', `<i class="dot ${st.st}"></i><span>${esc(st.msg || (st.st === 'on' ? 'เชื่อมต่อแล้ว' : st.st === 'wait' ? 'กำลังเชื่อมต่อ…' : 'ยังไม่ได้เชื่อมต่อ'))}</span>`);
+      if (real.some((d) => d.id === bcfg.dev)) s.appendChild(mk(st.st === 'on' ? 'ตัดการเชื่อมต่อ' : on ? 'ยกเลิก' : 'เชื่อมต่อ', on ? '' : 'pri', () => (on ? D.disconnect(bcfg.dev) : D.connect(bcfg.dev))));
+      e.append(s, mk('ลงโปรแกรมในบอร์ด (ครั้งแรกครั้งเดียว)…', 'wide' + (st.nofw ? ' pri' : ''), firmwareHelp));
+    });
+
+    const pins = Object.keys(pinMap).sort((a, b) => (BD.MODES[pinMap[b]].in ? 1 : 0) - (BD.MODES[pinMap[a]].in ? 1 : 0) || a[0].localeCompare(b[0]) || a.slice(1) - b.slice(1));
+    bpPart('pins', [bcfg.dev, bcfg.sim, pins.map((p) => [p, pinMap[p], pinClash(p) || BD.pinError(type, p, pinMap[p], pinMap) || PINS.err(p)])], (e) => {
+      bp.live = []; e.append(el('h4', '', 'ขาที่ใช้'));
+      const ad = el('div', 'bdadd'); ['ev_pin', 'pin_get', 'pin_out'].forEach((t) => ad.appendChild(mk('+ ' + DEFS[t].title, '', () => addCenter(t))));
+      if (!pins.length) { e.append(el('p', 'bdh', 'ยังไม่มีโหนดขาบอร์ด กดเพิ่มได้เลย'), ad); return; }
+      pins.forEach((p) => {
+        const m = pinMap[p], bad = pinClash(p) || BD.pinError(type, p, m, pinMap) || PINS.err(p), r = el('div', 'bdpin' + (bad ? ' bad' : ''), `<b>${p}</b><span class="m">${BD.MODES[m].name}</span>`);
+        const c = el('span', 'c'), v = el('output'); r.appendChild(c); e.appendChild(r);
+        if (bad) { c.remove(); r.append(el('em', '', esc(bad))); return; }
+        if (BD.MODES[m].in && PINS.sim) {
+          const set = (x) => { PINS.sim.set(p, x); if (!running && !(PINS.graph() || {}).run) { clearTimeout(bp.tip); bp.tip = setTimeout(() => toast(STOPPED), 150); } };
+          if (m === 'r') { const s = el('input', 'rng'); s.type = 'range'; s.min = 0; s.max = 400; s.step = 1; s.value = PINS.sim.pos(p); s.setAttribute('aria-label', 'ระยะจำลองที่ขา ' + p); s.title = 'ระยะของวัตถุหน้าเซนเซอร์จำลอง (0 = ไม่มีพัลส์กลับมา)'; s.addEventListener('input', () => set(+s.value)); stopKeys(s); c.append(s, v); bp.live.push(() => { v.textContent = PINS.sim.pos(p) ? PINS.sim.pos(p).toFixed(0) + ' cm' : 'ไม่มี'; }); }
+          else if (m === 'a') { const s = el('input', 'rng'); s.type = 'range'; s.min = 0; s.max = 100; s.step = 0.1; s.value = PINS.sim.pos(p); s.setAttribute('aria-label', 'ค่าขา ' + p); s.addEventListener('input', () => set(+s.value)); stopKeys(s); c.append(s, v); bp.live.push(() => { v.textContent = PINS.sim.pos(p).toFixed(0); }); }
+          else if (m === 'i') { const b = mk('', 'sw', () => set(PINS.sim.pos(p) ? 0 : 1)); b.setAttribute('aria-label', 'ค่าขา ' + p); c.append(b, v); bp.live.push(() => { const x = PINS.sim.pos(p); b.classList.toggle('on', !!x); b.setAttribute('aria-pressed', !!x); v.textContent = x ? '1' : '0'; }); }
+          else {
+            const b = mk('กดค้าง', 'push', () => {}), dn = () => set(1), up = () => { if (PINS && PINS.sim && PINS.sim.pos(p)) set(0); };
+            b.setAttribute('aria-label', 'กดปุ่มที่ขา ' + p);
+            b.addEventListener('pointerdown', (ev) => { try { b.setPointerCapture(ev.pointerId); } catch (x) {} dn(); }); ['pointerup', 'pointercancel', 'blur'].forEach((k) => b.addEventListener(k, up));
+            b.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); if (!ev.repeat) dn(); } }); b.addEventListener('keyup', (ev) => { ev.stopPropagation(); up(); });
+            c.append(b, v); bp.live.push(() => { const x = PINS.sim.pos(p); b.classList.toggle('on', !!x); v.textContent = x ? '1' : '0'; });
+          }
+          return;
+        }
+        const i = BD.MODES[m].in ? null : el('i', 'bd-' + m); if (i) c.appendChild(i); c.appendChild(v);
+        bp.live.push(() => {
+          const x = BD.MODES[m].in ? PINS.val(p) : PINS.sim ? PINS.sim.out(p) : PINS.outv(p), n = +x || 0;
+          if (i) i.style.setProperty('--v', m === 'o' ? n : m === 'p' ? n / 100 : m === 's' ? n - 90 + 'deg' : n ? 1 : 0);
+          v.textContent = x == null ? '–' : m === 'o' ? (n ? 'เปิด' : 'ปิด') : m === 'p' ? n.toFixed(0) + '%' : m === 's' ? n.toFixed(0) + '°' : m === 't' ? (n ? n + ' Hz' : 'เงียบ') : m === 'r' ? n + ' µs' : m === 'g' ? 'ยิงก่อนวัด' : String(n);
+        });
+      });
+      e.appendChild(ad);
+    });
+    bp.live.forEach((f) => f());
+
+    // ค่าที่บอร์ดจำไว้แม้ปิดไฟ (เฉพาะช่องที่กราฟใช้)
+    const em = PINS.mem(), slots = [...new Set([...state.nodes.values()].filter((n) => /^ee_(put|get)$/.test(n.type)).map((n) => Math.round(+n.params.slot || 0)))].filter((i) => i >= 0 && i < BD.SLOTS).sort((a, b) => a - b);
+    bpPart('ee', slots.map((i) => [i, em.has(i) ? em.get(i) : null]), (e) => {
+      if (!slots.length) return; e.append(el('h4', '', 'ค่าที่จำไว้แม้ปิดไฟ'));
+      slots.forEach((i) => { const r = el('div', 'bdpin', `<b>${i}</b><span class="m">${em.has(i) ? '' : 'ยังไม่เคยจำ'}</span>`), c = el('span', 'c'); if (em.has(i)) { const o = el('output'); o.textContent = +em.get(i).toFixed(4); const b = mk('ลืม', '', () => { PINS.forget(i); paintBoard(); }); b.setAttribute('aria-label', 'ลืมค่าช่อง ' + i); c.append(o, b); } r.appendChild(c); e.appendChild(r); });
+    });
+    // หน่วยความจำของบอร์ดที่กราฟนี้ใช้
+    const img = boardImage(type), g = PINS.graph(), can = PINS.canStore(), used = img.bytes.length, room = BD.ROOM[type] || BD.ROOM.other, cut = [...state.nodes.values()].filter((n) => n._limit).length;
+    const errs = img.errors.filter((x) => x.id == null || !(state.nodes.get(x.id) || {})._limit), txt = g && g.run ? PINS.text().slice(-6) : [];
+    bpPart('mem', [used, room, cut, errs, img.crc, img.empty, img.sigs.length, g, can, st.st, bp.send, bp.fail, sim, txt], (e) => {
+      const pc = (used / room) * 100, lv = pc > 100 ? ' over' : pc > 80 ? ' near' : '';
+      e.append(el('h4', '', 'ให้บอร์ดรันเอง ไม่ต้องต่อคอม'), el('div', 'bdmem' + lv, `<i style="--v:${Math.min(100, pc)}%"></i><span>หน่วยความจำที่กราฟนี้ใช้ ${used.toLocaleString()} จาก ${room.toLocaleString()} ไบต์</span><b>${pc < 1 ? '<1' : Math.round(pc)}%</b>`));
+      if (pc > 100) e.append(el('p', 'bdw tight', 'กราฟใหญ่เกินบอร์ดนี้ — ลดโหนด ย่อข้อความ หรือใช้ ESP32'));
+      if (cut) e.append(el('p', 'bdw tight', `มี ${cut} โหนดที่บอร์ดทำไม่ได้ (สีแดงในกราฟ) ลบหรือเปลี่ยนก่อนส่งลงบอร์ด`));
+      errs.filter((x) => !/^กราฟใหญ่เกิน/.test(x.msg)).slice(0, 4).forEach((x) => { const n = state.nodes.get(x.id); e.append(n ? mk(shownTitle(n) + ': ' + x.msg, 'err', () => reveal(x.id)) : el('p', 'bdw tight', esc(x.msg))); });
+      if (bp.send != null) { e.append(el('div', 'bdmem', `<i style="--v:${Math.round(bp.send * 100)}%"></i><span>กำลังส่งลงบอร์ด… อย่าเพิ่งถอดสาย</span><b>${Math.round(bp.send * 100)}%</b>`)); return; }
+      const on = sim || st.st === 'on', same = g && g.len && g.crc === img.crc, b = mk(same ? 'ส่งลงบอร์ดอีกครั้ง' : 'ส่งลงบอร์ด', 'wide' + (same ? '' : ' pri'), sendBoard);
+      b.disabled = !on || !can || img.empty || img.errors.length > 0 || cut > 0; e.append(b);
+      const why = !on ? 'เชื่อมต่อบอร์ดก่อน จึงจะส่งได้' : !can ? 'โปรแกรมในบอร์ดเป็นรุ่นเก่า กด “ลงโปรแกรมในบอร์ด” ใหม่หนึ่งครั้งก่อน' : img.empty ? 'กราฟยังไม่มีอีเวนต์ที่ต่อเส้นขาว จึงยังไม่มีอะไรให้บอร์ดทำ' : '';
+      if (bp.fail) e.append(el('p', 'bdw tight', esc(bp.fail))); if (why) e.append(el('p', 'bdh', why));
+      if (g && g.len && !why) {
+        const s = el('div', 'bdst', `<i class="dot ${g.run ? 'on' : ''}"></i><span>${g.run ? 'บอร์ดกำลังรันกราฟเอง' : running ? 'คุมสดอยู่ กราฟในบอร์ดพักไว้' : 'มีกราฟในบอร์ด ยังไม่ได้รัน'}${same ? '' : '<br><small>ในบอร์ดไม่ใช่กราฟรุ่นนี้ ส่งใหม่เพื่ออัปเดต</small>'}</span>`);
+        if (!running) s.append(mk(g.run ? 'หยุด' : 'รัน', '', () => PINS.graphDo(g.run ? 's' : 'r')), mk('ลบ', '', () => { if (confirm('ลบกราฟออกจากบอร์ด?\nบอร์ดจะไม่ทำงานเองจนกว่าจะส่งใหม่ · กราฟในไฟล์นี้ยังอยู่')) PINS.graphDo('x'); })); e.append(s);
+        if (g.err) e.append(el('p', 'bdw tight', esc(BD.ERRS[g.err] || 'กราฟในบอร์ดมีปัญหา')));
+        if (txt.length) { const t = el('pre', 'bdtxt'); t.textContent = txt.join('\n'); e.append(t); }
+      } else if (!why) e.append(el('p', 'bdh', sim ? 'ลองกับบอร์ดจำลองได้: กราฟจะทำงานเองโดยไม่ต้องกด ▶ รัน' : 'ส่งแล้วถอดสาย USB ไปเสียบพาวเวอร์แบงก์ได้ กราฟเริ่มเองทุกครั้งที่เปิดไฟ'));
+      if (img.sigs.length && !why) e.append(el('p', 'bdh', 'สัญญาณที่คุยกับไฟล์อื่นใช้ได้เฉพาะตอนคุมสดจากเว็บ (กด ▶ รัน)'));
+    });
+
+    bpPart('sig', [bp.pairs, bcfg.pair], (e) => {
+      const P2 = bp.pairs, rows = (title, L, arrow, none) => {
+        if (!L.length) return; e.append(el('div', 'bdsh', title));
+        L.forEach((s) => { const r = el('div', 'bdsig', `<b>${esc(s.name)}</b><i>${arrow}</i>`); if (!s.files.length) r.append(el('em', '', none)); s.files.forEach((f) => { const b = mk('', 'lnk', () => SH.switchTo(f.id)); b.textContent = f.name; b.title = 'ไปที่ไฟล์นี้'; r.appendChild(b); }); e.appendChild(r); });
+      };
+      e.append(el('h4', '', 'คุยกับไฟล์อื่นด้วยสัญญาณ'));
+      if (!P2.out.length && !P2.in.length) e.append(el('p', 'bdh', 'ใช้โหนด “ส่งสัญญาณ” ในไฟล์หนึ่ง และ “เมื่อได้รับสัญญาณ” ชื่อเดียวกันในอีกไฟล์'));
+      rows('ส่งออกจากไฟล์นี้', P2.out, '→', 'ยังไม่มีไฟล์ไหนรับ'); rows('รับเข้ามา', P2.in, '←', 'ยังไม่มีไฟล์ไหนส่ง');
+      const l = el('label', 'bdck', '<input type="checkbox"><span>รันและหยุดพร้อมไฟล์ที่คู่กัน</span>'), c = l.firstChild; c.checked = bcfg.pair; c.addEventListener('change', () => { bcfg.pair = c.checked; save('ตั้งค่ารันพร้อมไฟล์คู่'); }); e.appendChild(l);
+    });
+    bpPart('foot', sim, (e) => { if (!sim) e.append(el('p', 'bdw', 'ขาของบอร์ดจ่ายไฟได้น้อย: หลอด LED ต้องมีตัวต้านทาน · มอเตอร์ รีเลย์ และเซอร์โวตัวใหญ่ต้องใช้แหล่งจ่ายแยก · ห้ามต่อไฟบ้านเข้าขาบอร์ด · ตอนคุมสด: กดหยุด ปิดแท็บ หรือสายหลุด บอร์ดจะปิดขาออกทั้งหมด · ตอนบอร์ดรันเอง: ทำงานต่อจนกว่าจะกดหยุดหรือถอดไฟ')); });
+  }
+  // แปลงกราฟเป็นชุดคำสั่งของบอร์ด (ทำใหม่เฉพาะเมื่อกราฟเปลี่ยน)
+  function boardImage(type) {
+    const nodes = [...state.nodes.values()].map((n) => ({ id: n.id, type: n.type, params: n.params })), conns = state.conns.filter((c) => !c.bad), vars = state.vars.filter((v) => BN.VARS.includes(v.type));
+    const key = JSON.stringify([type, nodes, conns.map((c) => [c.from, c.fp, c.to, c.tp]), running ? vars.map((v) => [v.name, v.type]) : vars, sigDefs(), macrosUsed(nodes.map((n) => n.type))]);
+    if (bp.ikey === key) return bp.img; bp.ikey = key; bp.fail = '';
+    try { bp.img = window.SN_BOARDVM.compile({ nodes, conns, vars, sigDef, macroGet, type }); } catch (e) { console.error(e); bp.img = { bytes: new Uint8Array(0), crc: 0, sigs: [], errors: [{ msg: 'แปลงกราฟสำหรับบอร์ดไม่สำเร็จ' }], empty: false }; }
+    return bp.img;
+  }
+  async function sendBoard() {
+    if (bp.send != null || !PINS) return; if (running) setRun(false);
+    const P = PINS, img = boardImage(P.type()); if (img.errors.length || img.empty) { paintBoard(); return; }
+    bp.send = 0; bp.fail = ''; paintBoard();
+    let why; try { why = await P.upload(img.bytes, img.crc, (x) => { bp.send = x; }); } catch (e) { console.error(e); why = 'ส่งไม่สำเร็จ ลองอีกครั้ง'; }
+    bp.send = null; bp.fail = why || ''; toast(why ? 'ส่งลงบอร์ดไม่สำเร็จ' : 'ส่งแล้ว บอร์ดกำลังรันกราฟเอง'); paintBoard();
+  }
+  function firmwareHelp() { try { window.parent.SN_HUB.open('firmware', bcfg.dev); } catch (e) {} }
+  if (BOARD) {
+    const wm = $('#wm b'), tb = $('.rtabs [data-t="info"]'), hd = $('#hint'); if (wm) wm.textContent = 'ควบคุมบอร์ด'; if (tb) tb.textContent = 'บอร์ด'; if (hd) hd.innerHTML = hd.innerHTML.replace(/\s*<b>●<\/b> เสียง/, '');
+    if (!SH.player) setInterval(() => { if (!closed && panels.right && !$('#info').hidden && SH.current().id === DOC_ID) paintBoard(); }, 100);
+  }
+
   /* ================= เริ่มต้น ================= */
   MC.register(macroList());
   if (MACRO) {
@@ -3497,14 +3707,14 @@ window.addEventListener('load', function () {
     if (devEvAt !== tick) { devEvAt = tick; hasDevEv = [...state.nodes.values()].some((n) => n.type === 'ev_device'); }
     if (hasDevEv && busEvents.length < 190) env.emit('device', d);
   }
-  function onDevices() { if (!closed) for (const n of state.nodes.values()) if (n.refreshDev) n.refreshDev(); }
+  function onDevices() { if (closed) return; if (BOARD) openBoard(); for (const n of state.nodes.values()) if (n.refreshDev) n.refreshDev(); }
   function reveal(id) { const n = state.nodes.get(id); if (n) { selectOnly(id); centerOn(n); } }
   try { if (localStorage.getItem('soundnode.uiwin') === '1') showUiWin(true); } catch (e) {}
 
   try { if (localStorage.getItem('soundnode.varwin') === '1' && !(SH && SH.player)) showVars(true); } catch (e) {}
 
   window.SoundNode = {
-    state, ctx, setRun, isRunning: () => running, applyPreset, fitView, addNode, connect, env, receiveUi, receiveDevice, onDevices, reveal, perfRead, perfOff: () => { PERF = null; }, showUiWin, showVars, paintTitles, setRightTab, exportFile, saveProject, saveUi, openPicker, toast, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
+    state, ctx, setRun, isRunning: () => running, applyPreset, fitView, addNode, connect, env, receiveUi, receiveDevice, receivePin, onDevices, reveal, perfRead, perfOff: () => { PERF = null; }, showUiWin, showVars, paintTitles, setRightTab, exportFile, saveProject, saveUi, openPicker, toast, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
     docId: DOC_ID, serialize: () => serialize(),
     keyEvent: (type, k) => { if (!closed) env.emit(type, k); },   // แอปที่ส่งออก: ส่งแป้นพิมพ์จากหน้าหลักเข้ากราฟ
     onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },

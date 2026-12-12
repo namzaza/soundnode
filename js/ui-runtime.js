@@ -229,6 +229,7 @@
     const doc = btn.ownerDocument, old = doc.querySelector('.ftmenu'); if (old) { old.remove(); return; }
     const m = doc.createElement('div'); m.className = 'ftmenu';
     m.innerHTML = `<button data-k="graph"><i class="g"></i><span><b>ไฟล์กราฟใหม่</b><em>โหนดกราฟเสียงและลอจิก</em></span></button>
+      <button data-k="board"><i class="b"></i><span><b>ควบคุมบอร์ด</b><em>ขาของ Arduino / ESP32 — คู่กับไฟล์เสียง คุยกันด้วยสัญญาณ</em></span></button>
       <button data-k="ui"><i class="u"></i><span><b>การจัดการ กลุ่มควบคุม UI</b><em>ออกแบบหน้าจอ ปุ่ม ข้อความ แถบ — ควบคุมด้วยโหนด</em></span></button>`;
     const r = btn.getBoundingClientRect();
     Object.assign(m.style, { left: Math.max(6, Math.min(r.left, doc.documentElement.clientWidth - 290)) + 'px', top: r.bottom + 6 + 'px' });
@@ -238,7 +239,7 @@
     m.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return; close();
       if (!SH) return;
-      if (b.dataset.k === 'ui') SH.newUiDoc(); else SH.newDoc();
+      if (b.dataset.k === 'ui') SH.newUiDoc(); else if (b.dataset.k === 'board') SH.newDoc(null, null, 'board'); else SH.newDoc();
     });
   }
 

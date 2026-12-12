@@ -27,7 +27,7 @@
     { id: 'wave', name: 'คลื่นและการซ้อนทับ', icon: '〰', ids: ['interference', 'cancel', 'beats', 'harmonics'] },
     { id: 'filter', name: 'ตัวกรองและการตัดเสียง', icon: '◐', ids: ['lowpass', 'notch', 'anc', 'comb', 'mic'] },
     { id: 'logic', name: 'ตัวแปรและลอจิกกราฟ', icon: '⑂', ids: ['calc', 'lfo', 'protect', 'zones', 'notes'] },
-    { id: 'device', name: 'อุปกรณ์และ IoT', icon: '🔌', ids: ['theremin', 'tiltremote', 'board'] },
+    { id: 'device', name: 'อุปกรณ์และ IoT', icon: '🔌', ids: ['theremin', 'tiltremote', 'boardsound', 'board'] },
     { id: 'showcase', name: 'โชว์โหนดใหม่ · จอ UI', icon: '✨', ids: ['tuner', 'ambulance', 'rhythm'] },
     { id: 'system', name: 'ระบบเสียงจำลอง', icon: '🏗', ids: ['playlist', 'studio', 'melody', 'train', 'elevator', 'crossing', 'voice'] },
   ];
@@ -1712,6 +1712,66 @@
         ['tk', 'x0', 'br', 'xi'], ['g1', 'v1', 'br', 'p:cond'], ['br', 'x0', 's1', 'xi'], ['s1', 'x0', 's2', 'xi'], ['g1', 'v0', 's1', 'p:val'], ['g2', 'v0', 's2', 'p:val'],
         ['r1', 'v0', 'mf', 'p:x'], ['r2', 'v0', 'ma', 'p:x'], ['mf', 'v0', 'sm', 'p:x'], ['sm', 'v0', 'os', 'p:freq'], ['ma', 'v0', 'os', 'p:amp'], ['os', 0, 'sc', 0], ['sc', 0, 'sp', 0],
       ],
+    },
+
+    {
+      id: 'boardsound', title: 'บอร์ดคุมเสียง (2 ไฟล์คู่กัน)', tag: 'ขาบอร์ด → สัญญาณ → เสียง → สัญญาณ → ไฟ',
+      signals: [{ name: 'หมุน', params: [{ name: 'ค่า 0–100', type: 'num' }] }, { name: 'กดปุ่ม', params: [] }, { name: 'ความดัง', params: [{ name: 'ค่า 0–100', type: 'num' }] }],
+      vars: [{ name: 'ความถี่', value: 440, min: 100, max: 1000 }, { name: 'เปิดเสียง', value: false, type: 'bool' }],
+      info: {
+        formula: 'ไฟล์บอร์ด: ขา A0 → สัญญาณ “หมุน” · ขา D2 → สัญญาณ “กดปุ่ม”\nไฟล์เสียง: f = 110 · 8^(หมุน/100)  →  110–880 Hz\nไฟล์เสียง → สัญญาณ “ความดัง” → ไฟที่ขา D9',
+        about: 'การทดลองนี้เปิดเป็นสองแท็บ แท็บนี้ทำเสียง อีกแท็บคุมขาของบอร์ด สองไฟล์ไม่รู้จักโหนดของกันและกัน คุยกันด้วยชื่อสัญญาณเท่านั้น จึงแก้ฝั่งหนึ่งได้โดยไม่กระทบอีกฝั่ง เริ่มด้วยบอร์ดจำลอง ได้บอร์ดจริงเมื่อไรเปลี่ยนที่แผงขวาของแท็บบอร์ดที่เดียว',
+        steps: ['กด ▶ รัน — ไฟล์บอร์ดจะรันพร้อมกันเอง', 'ไปที่แท็บ “ขาของบอร์ด” แล้วกดปุ่มที่ขา D2 ในแผงขวา → เสียงดังขึ้น กดอีกครั้ง → เงียบ', 'เลื่อนขา A0 → เสียงสูงต่ำตาม และไฟที่ขา D9 สว่างตามความดัง', 'มีบอร์ดจริง: ต่อปุ่มระหว่าง D2 กับ GND · ตัวต้านทานปรับค่า 10 kΩ ขากลางเข้า A0 ขาข้างเข้า 5V กับ GND · LED ต่อตัวต้านทาน 220 Ω ที่ D9', 'ลองเปลี่ยน “สั่งขาบอร์ด” เป็นมุมเซอร์โว แล้วให้เสียงหมุนเข็มแทนไฟ'],
+        real: 'เครื่องดนตรีอิเล็กทรอนิกส์ มิกเซอร์ และเครื่องจักรในโรงงานแยกส่วนคุมอุปกรณ์กับส่วนประมวลผลออกจากกัน แล้วส่งข้อความหากัน จึงซ่อมหรือเปลี่ยนทีละส่วนได้',
+      },
+      nodes: [
+        { id: 'n1', type: 'note', x: 0, y: -170, title: '① รับจากไฟล์บอร์ด', p: { text: 'ไฟล์นี้ไม่รู้ว่าขาไหนเป็นอะไร\nรู้แค่ชื่อสัญญาณ “หมุน” และ “กดปุ่ม”' } },
+        { id: 'e1', type: 'ev_signal', x: 0, y: 0, title: 'เมื่อบอร์ดถูกหมุน', p: { name: 'หมุน' } },
+        { id: 'mf', type: 'map', x: 280, y: 110, title: 'หมุน → ความถี่', p: { i0: 0, i1: 100, o0: 110, o1: 880, log: true } },
+        { id: 'sf', type: 'setvar', x: 560, y: 0, title: 'จำความถี่', p: { name: 'ความถี่' } },
+        { id: 'e2', type: 'ev_signal', x: 0, y: 330, title: 'เมื่อบอร์ดถูกกดปุ่ม', p: { name: 'กดปุ่ม' } },
+        { id: 'ff', type: 'flipflop', x: 280, y: 330, title: 'สลับเปิด / ปิด' },
+        { id: 's1', type: 'setvar', x: 560, y: 260, title: 'เปิดเสียง', p: { name: 'เปิดเสียง', value: 1 } },
+        { id: 's0', type: 'setvar', x: 560, y: 440, title: 'ปิดเสียง', p: { name: 'เปิดเสียง', value: 0 } },
+
+        { id: 'gf', type: 'getvar', x: 0, y: 640, p: { name: 'ความถี่' } },
+        { id: 'ga', type: 'getvar', x: 0, y: 770, p: { name: 'เปิดเสียง' } },
+        { id: 'am', type: 'select', x: 270, y: 760, title: 'เปิด = 0.5 · ปิด = 0', p: { a: 0.5, b: 0 } },
+        { id: 'sm', type: 'smooth', x: 540, y: 640, title: 'เลื่อนเสียงนุ่ม ๆ', p: { speed: 14 } },
+        { id: 'os', type: 'osc', x: 820, y: 660, p: { wave: 'triangle', freq: 440, amp: 0 } },
+        { id: 'lv', type: 'level', x: 1100, y: 680, title: 'วัดความดัง', p: { smooth: 0.7 } },
+        { id: 'sp', type: 'speaker', x: 1380, y: 700 },
+
+        { id: 'n2', type: 'note', x: 820, y: -170, title: '② ส่งกลับไปที่ไฟล์บอร์ด', p: { text: 'ทุก 0.1 วินาที ส่งความดังไปให้ไฟสว่างตาม' } },
+        { id: 'tk', type: 'ev_tick', x: 820, y: 0, title: 'ทุก 0.1 วินาที', p: { sec: 0.1 } },
+        { id: 'ml', type: 'map', x: 820, y: 190, title: 'ความดัง → 0–100', p: { i0: 0, i1: 0.3, o0: 0, o1: 100, log: false } },
+        { id: 'sg', type: 'signal', x: 1100, y: 0, title: 'ส่งความดังไปไฟล์บอร์ด', p: { name: 'ความดัง' } },
+      ],
+      conns: [
+        ['e1', 'x0', 'sf', 'xi'], ['e1', 'v0', 'mf', 'p:x'], ['mf', 'v0', 'sf', 'p:value'],
+        ['e2', 'x0', 'ff', 'xi'], ['ff', 'x0', 's1', 'xi'], ['ff', 'x1', 's0', 'xi'],
+        ['gf', 'v0', 'sm', 'p:x'], ['sm', 'v0', 'os', 'p:freq'], ['ga', 'v0', 'am', 'p:cond'], ['am', 'v0', 'os', 'p:amp'],
+        ['os', 0, 'lv', 0], ['lv', 0, 'sp', 0],
+        ['tk', 'x0', 'sg', 'xi'], ['lv', 'v0', 'ml', 'p:x'], ['ml', 'v0', 'sg', 'p:p0'],
+      ],
+      board: {
+        name: 'ขาของบอร์ด',
+        data: {
+          board: { dev: 'sim', sim: 'uno', pair: true }, vars: [],
+          signals: [{ name: 'หมุน', params: [{ name: 'ค่า 0–100', type: 'num' }] }, { name: 'กดปุ่ม', params: [] }, { name: 'ความดัง', params: [{ name: 'ค่า 0–100', type: 'num' }] }],
+          nodes: [
+            { id: 'n1', type: 'note', x: 0, y: -170, title: 'ขาเข้า → ส่งสัญญาณ', p: { text: 'A0 = ตัวต้านทานปรับค่า (0–100)\nD2 = ปุ่มต่อกับ GND' } },
+            { id: 'p1', type: 'ev_pin', x: 0, y: 0, title: 'เมื่อ A0 ถูกหมุน', p: { pin: 'A0', mode: 'a' } },
+            { id: 's1', type: 'signal', x: 300, y: 0, title: 'บอกว่าหมุนถึงไหน', p: { name: 'หมุน' } },
+            { id: 'p2', type: 'ev_pin', x: 0, y: 240, title: 'เมื่อปุ่ม D2 เปลี่ยน', p: { pin: 'D2', mode: 'u' } },
+            { id: 's2', type: 'signal', x: 300, y: 260, title: 'บอกว่ากดปุ่ม', p: { name: 'กดปุ่ม' } },
+            { id: 'n2', type: 'note', x: 0, y: 490, title: 'รับสัญญาณ → ขาออก', p: { text: 'ไฟล์เสียงส่งความดังมา → ไฟที่ D9 สว่างตาม' } },
+            { id: 'e1', type: 'ev_signal', x: 0, y: 640, title: 'เมื่อได้รับความดัง', p: { name: 'ความดัง' } },
+            { id: 'o1', type: 'pin_out', x: 300, y: 640, title: 'ไฟที่ D9', p: { pin: 'D9', mode: 'p', val: 0 } },
+          ],
+          conns: [['p1', 'x0', 's1', 'xi'], ['p1', 'v0', 's1', 'p:p0'], ['p2', 'x1', 's2', 'xi'], ['e1', 'x0', 'o1', 'xi'], ['e1', 'v0', 'o1', 'p:val']],
+        },
+      },
     },
 
     {

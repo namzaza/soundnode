@@ -15,7 +15,7 @@
     const isUi = f.kind === 'ui' || (f.data && f.data.kind === 'ui');
     if (isUi) { if (!uiDoc) uiDoc = U.normDoc(f.data); return; }
     if (!f.data || !Array.isArray(f.data.nodes)) return;
-    const id = 'g' + i; docs.set(id, f.data); graphs.push({ id, name: f.name || 'ไฟล์ ' + (i + 1) });
+    const id = 'g' + i; docs.set(id, f.data); graphs.push({ id, kind: f.data.kind === 'board' ? 'board' : 'graph', name: f.name || 'ไฟล์ ' + (i + 1) });
   });
   if (!uiDoc) uiDoc = U.blankDoc();
   if (O.layout && uiDoc.layouts.some((L) => L.idx === +O.layout)) uiDoc.cur = +O.layout;
@@ -46,11 +46,11 @@
 
   /* ---------- อุปกรณ์: เชื่อมต่อหลังผู้ใช้กดเริ่ม เฉพาะตัวที่กราฟใช้ ---------- */
   let devOn = false, devBox = null, started = false;
-  const DEV = window.SN_DEVICES.create({ player: true, onSignal: (d) => each((a) => a.receiveDevice && a.receiveDevice(d)), onStatus: () => devBar() });
+  const DEV = window.SN_DEVICES.create({ player: true, onSignal: (d) => each((a) => a.receiveDevice && a.receiveDevice(d)), onPin: (id, p, v) => { const a = app(id); if (a && a.receivePin) a.receivePin(p, v); }, onStatus: () => devBar() });
   DEV.load(P.devices);
   const devUsed = (() => {
-    const ids = new Set(), scan = (L) => (L || []).forEach((n) => { if (!/^(ev_device|dev_get|dev_send)$/.test(n.type)) return; const d = (n.params || n.p || {}).dev; if (d) ids.add(d); else DEV.defs().forEach((x) => ids.add(x.id)); });
-    docs.forEach((d) => scan(d.nodes)); (P.macros || []).forEach((m) => scan((m.graph || {}).nodes));
+    const ids = new Set(), scan = (L) => (L || []).forEach((n) => { if (!/^(ev_device|dev_get|dev_send)$/.test(n.type)) return; const d = (n.params || n.p || {}).dev; if (d) ids.add(d); else DEV.defs().forEach((x) => { if (x.kind !== 'board') ids.add(x.id); }); });
+    docs.forEach((d) => { scan(d.nodes); if (d.kind === 'board' && d.board && d.board.dev !== 'sim') ids.add(d.board.dev); }); (P.macros || []).forEach((m) => scan((m.graph || {}).nodes));
     return ids;
   })();
   function devStart() {
@@ -79,7 +79,7 @@
     player: true, started: () => started, runAll: () => [],
     project: P.name || '',
     devices: DEV,
-    tabs: () => graphs.map((d) => ({ id: d.id, kind: 'graph', name: d.name, named: true, cur: false, loaded: true, live: true })),
+    tabs: () => graphs.map((d) => ({ id: d.id, kind: d.kind, name: d.name, named: true, cur: false, loaded: true, live: true })),
     get: (id) => graphs.find((d) => d.id === id),
     load: (id) => JSON.parse(JSON.stringify(docs.get(id) || null)),
     signals: () => P.signals || [],

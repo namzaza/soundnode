@@ -58,7 +58,7 @@
     if (!SH) return;
     ftList.innerHTML = '';
     SH.tabs().forEach((d) => {
-      const t = el('div', 'ftab' + (d.cur ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : d.kind === 'macro' ? ' macro' : ''));
+      const t = el('div', 'ftab' + (d.cur ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind && d.kind !== 'graph' ? ' ' + d.kind : ''));
       t.title = d.name + (d.cur ? ' · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ' : '');
       t.innerHTML = '<i class="run"></i><span class="ftn"></span><button class="ftx" title="ปิดแท็บ">×</button>';
       const nm = t.querySelector('.ftn'); nm.textContent = d.name;

@@ -116,7 +116,7 @@
       b.addEventListener('click', () => { SH.setOrig(id, !SH.get(id).orig); paint(); }); paint(); m.appendChild(b); sep();
     }
     item('เปลี่ยนชื่อแท็บ', '', () => withApp(id, (c) => c.win.document.querySelector('.ftab.on .ftn').dispatchEvent(new c.win.MouseEvent('dblclick', { bubbles: true }))));
-    if (kind === 'graph') item('ทำสำเนาเป็นแท็บใหม่', '', () => SH.duplicate(id));
+    if (kind === 'graph' || kind === 'board') item('ทำสำเนาเป็นแท็บใหม่', '', () => SH.duplicate(id));
     item('บันทึกไฟล์', 'Ctrl+S', () => withApp(id, (c) => c.app.exportFile()));
     item('บันทึกเป็นไฟล์ใหม่…', '', () => withApp(id, (c) => c.app.exportFile(true)));
     sep();
@@ -269,6 +269,7 @@ void loop() {
     pointer: 'ใช้ได้ทันที ไม่ต้องเชื่อมต่อ · X, Y = ตำแหน่ง 0–100 (ซ้าย→ขวา, ล่าง→บน) · กด = 1 ขณะกดค้าง · รับสัญญาณ “สั่น” ได้ถ้าเป็นมือถือ',
     tilt: 'มือถือและแท็บเล็ต เปิดผ่าน https · ซ้ายขวา −90 ถึง 90 · หน้าหลัง −180 ถึง 180 · ทิศ 0–360 · แรงเขย่า (m/s²) · “เขย่า” เกิดเมื่อเขย่าแรง · เซนเซอร์เปิดเฉพาะเมื่อมีโหนดใช้',
     usb: 'บอร์ด Arduino, ESP32, micro:bit หรืออุปกรณ์ที่คอมเห็นเป็นพอร์ต COM · ใช้ Chrome หรือ Edge บนคอมพิวเตอร์ · บอร์ดพิมพ์ทีละบรรทัด: button หรือ 28.5 หรือ temp:28.5',
+    board: 'Arduino Uno / Nano หรือ ESP32 ที่ลงโปรแกรมของ SoundNode แล้ว คุมขาด้วยโหนดในไฟล์ “ควบคุมบอร์ด” โดยไม่ต้องเขียนโค้ด · ใช้ Chrome หรือ Edge บนคอมพิวเตอร์',
     mqtt: 'คุยกับเครื่องหรือบอร์ดอื่นผ่านอินเทอร์เน็ต · ตั้ง “หัวข้อหลัก” ให้ตรงกันทุกเครื่อง · ชื่อสัญญาณคือส่วนที่ต่อท้ายหัวข้อหลัก',
   };
   function viewDevices() {
@@ -276,14 +277,14 @@ void loop() {
     const L = el('div', 'hcol hl'), R = el('div', 'hcol hr hscroll'); body.append(L, R);
     const list = el('div', 'hlist'), dots = new Map();
     const addD = (k) => { devS.cur = D.add(k); draw(); const i = R.querySelector('.hname'); if (i) { i.focus(); i.select(); } };
-    L.append(list, btn('+ บอร์ดผ่าน USB', 'wide', () => addD('usb')), btn('+ อุปกรณ์ออนไลน์ (MQTT)', 'wide', () => addD('mqtt')));
+    L.append(list, btn('+ บอร์ดที่คุมด้วยโหนด', 'wide', () => addD('board')), btn('+ บอร์ดที่เขียนโค้ดเอง (USB)', 'wide', () => addD('usb')), btn('+ อุปกรณ์ออนไลน์ (MQTT)', 'wide', () => addD('mqtt')));
     let paintR = () => {};
     const cls = (d, s) => 'dot ' + (d.builtin && s.st === 'off' ? 'idle' : s.st);
     function paint() { D.list().forEach((d) => { const b = dots.get(d.id); if (b) { const s = D.state(d.id); b.firstChild.className = cls(d, s); b.title = s.msg || (d.builtin && s.st === 'off' ? 'พร้อมใช้ — เปิดเมื่อมีโหนดใช้' : DST[s.st]); } }); paintR(); }
     function drawList() {
       list.innerHTML = ''; dots.clear();
       D.list().forEach((d) => {
-        const b = el('button', 'hrow' + (d.id === devS.cur ? ' on' : ''), `<i class="dot"></i><span class="n">${esc(d.name)}</span><em>${{ pointer: '', tilt: '', usb: 'USB', mqtt: 'MQTT' }[d.kind]}</em>`);
+        const b = el('button', 'hrow' + (d.id === devS.cur ? ' on' : ''), `<i class="dot"></i><span class="n">${esc(d.name)}</span><em>${{ pointer: '', tilt: '', board: 'โหนด', usb: 'USB', mqtt: 'MQTT' }[d.kind]}</em>`);
         b.addEventListener('click', () => { devS.cur = d.id; draw(); }); dots.set(d.id, b); list.appendChild(b);
       });
     }
@@ -292,7 +293,7 @@ void loop() {
       const put = (o) => { if (!D.update(d.id, o)) { toast('บันทึกไม่ได้ — ชื่อว่างหรือซ้ำกับอุปกรณ์อื่น'); } draw(); };
       const field = (label, ...inputs) => { const l = el('div', 'hfield', `<span>${label}</span>`), r = el('div', 'hline'); inputs[0].setAttribute('aria-label', label); r.append(...inputs); l.appendChild(r); R.appendChild(l); return inputs[0]; };
       const text = (v, fn) => { const i = el('input'); i.value = v; i.spellcheck = false; i.autocomplete = 'off'; i.addEventListener('keydown', (e) => { if (e.key === 'Enter') i.blur(); }); i.addEventListener('change', () => fn(i.value.trim())); return i; };
-      const use = SH.graphs().map((g) => ({ ...g, k: g.nodes.filter((n) => (n.params || n.p || {}).dev === d.id).length })).filter((g) => g.k);
+      const use = SH.graphs().map((g) => ({ ...g, k: d.kind === 'board' ? (g.board === d.id ? g.nodes.filter((n) => DEFS[n.type] && DEFS[n.type].board).length || 1 : 0) : g.nodes.filter((n) => (n.params || n.p || {}).dev === d.id).length })).filter((g) => g.k);
 
       const h = el('div', 'hhead');
       if (d.builtin) h.appendChild(el('b', 'hbig', esc(d.name)));
@@ -329,7 +330,8 @@ void loop() {
         if (known) R.appendChild(el('p', 'hwarn', 'ตัวกลางสาธารณะ: ใครรู้หัวข้อหลักก็อ่านและส่งข้อความได้ — อย่าส่งข้อมูลส่วนตัว หรือใช้คุมของที่อันตราย'));
       }
 
-      R.appendChild(el('h5', '', 'สัญญาณที่เข้ามา'));
+      if (d.kind === 'board') R.appendChild(btn('ลงโปรแกรมในบอร์ด (ครั้งแรกครั้งเดียว)…', 'wide', () => viewFirmware(d.id)));
+      R.appendChild(el('h5', '', d.kind === 'board' ? 'ค่าที่ขาเข้า' : 'สัญญาณที่เข้ามา'));
       const tb = el('div', 'hvals'); R.appendChild(tb); let key = null;
       live = () => {
         if (d.builtin) D.need(d.id);
@@ -339,21 +341,40 @@ void loop() {
       };
       live();
 
-      R.appendChild(el('h5', '', 'ทดสอบส่งสัญญาณออก'));
+      if (d.kind !== 'board') R.appendChild(el('h5', '', 'ทดสอบส่งสัญญาณออก'));
       const sg = text(d.builtin ? 'สั่น' : 'led', () => {}), vl = text(d.builtin ? '200' : '1', () => {}); sg.placeholder = 'ชื่อสัญญาณ'; vl.placeholder = 'ค่า'; sg.setAttribute('aria-label', 'ชื่อสัญญาณ'); vl.setAttribute('aria-label', 'ค่า');
-      const res = el('span', 'hres'), line = el('div', 'hline'); line.append(sg, vl, btn('ส่ง', '', () => { const v = vl.value.trim(), e = D.send(d.id, sg.value, v !== '' && isFinite(v) ? +v : v); res.textContent = e || 'ส่งแล้ว'; res.classList.toggle('bad', !!e); })); R.append(line, res);
+      const res = el('span', 'hres'), line = el('div', 'hline'); line.append(sg, vl, btn('ส่ง', '', () => { const v = vl.value.trim(), e = D.send(d.id, sg.value, v !== '' && isFinite(v) ? +v : v); res.textContent = e || 'ส่งแล้ว'; res.classList.toggle('bad', !!e); })); if (d.kind !== 'board') R.append(line, res);
 
-      if (!d.builtin) {
+      if (!d.builtin && d.kind !== 'board') {
         const code = sampleCode(d), x = el('details', 'hcode', '<summary>โค้ดตัวอย่างสำหรับใส่ในบอร์ด</summary><pre></pre>'); x.querySelector('pre').textContent = code; x.appendChild(btn('คัดลอกโค้ด', '', () => copyText(code))); R.appendChild(x);
       }
       R.appendChild(el('h5', '', 'ไฟล์ที่ใช้อุปกรณ์นี้'));
-      if (!use.length) R.appendChild(el('div', 'hempty', 'ยังไม่มีโหนดใดใช้ — เพิ่มโหนด “เมื่อได้รับสัญญาณอุปกรณ์” หรือ “รับค่าจากอุปกรณ์”'));
+      if (!use.length) R.appendChild(el('div', 'hempty', d.kind === 'board' ? 'ยังไม่มีไฟล์ใดใช้ — กด + ที่แถบแท็บ → ควบคุมบอร์ด แล้วเลือกบอร์ดนี้ที่แผงขวา' : 'ยังไม่มีโหนดใดใช้ — เพิ่มโหนด “เมื่อได้รับสัญญาณอุปกรณ์” หรือ “รับค่าจากอุปกรณ์”'));
       use.forEach((g) => { const b = el('button', 'hrow', `<span class="n">${g.macro ? '◈ ' : ''}${esc(g.name)}</span><em>${g.k} โหนด</em>`); b.addEventListener('click', () => { close(); if (g.macro) SH.openMacro(g.macro); else SH.switchTo(g.id); }); R.appendChild(b); });
     }
     let live = () => {};
     function draw() { if (!D.list().some((d) => d.id === devS.cur)) devS.cur = 'mouse'; live = () => {}; drawList(); drawDetail(); paint(); }
     view = { draw, devices: paint }; draw();
     const t = setInterval(() => { if (!document.body.contains(body)) { clearInterval(t); return; } live(); }, 120);
+  }
+  /* ---------- ลงโปรแกรมกลางในบอร์ด: ทำครั้งเดียว แล้วแก้กราฟได้โดยไม่ต้องลงใหม่ ---------- */
+  function viewFirmware(dev) {
+    const D = SH.devices, body = frame('hfw', 'dev', 'ลงโปรแกรมในบอร์ด'), box = el('div', 'hscroll'); body.appendChild(box); view = { draw() {} };
+    const code = window.SN_BOARD.FIRMWARE;
+    const steps = [
+      'ติดตั้ง <a href="https://www.arduino.cc/en/software" target="_blank" rel="noopener">Arduino IDE ↗</a> (ฟรี)',
+      'ดาวน์โหลดโปรแกรมด้านล่าง แล้วเปิดด้วย Arduino IDE ถ้าถามเรื่องสร้างโฟลเดอร์ ให้กด OK',
+      'เสียบบอร์ดกับคอม เลือกชนิดบอร์ดและพอร์ตในเมนู Tools<br><small>ESP32: เปิด Boards Manager ค้นหา “esp32” แล้วติดตั้งก่อน · ถ้าขึ้นว่าไม่พบ Servo.h ให้ติดตั้งไลบรารี “Servo” ใน Library Manager</small>',
+      'กดปุ่ม Upload (→) แล้วรอจนขึ้นว่า Done uploading',
+      'ปิด Serial Monitor แล้วกลับมากด “เชื่อมต่อ” ในไฟล์ควบคุมบอร์ด',
+    ];
+    box.append(el('p', 'hlead', 'ทำครั้งเดียวต่อบอร์ดหนึ่งตัว หลังจากนั้นแก้กราฟหรือส่งกราฟลงบอร์ดได้เลยโดยไม่ต้องลงใหม่ ไม่ต้องเขียนหรือแก้โค้ด'), el('ol', 'hsteps', steps.map((s) => `<li>${s}</li>`).join('')));
+    const s = dev && dev !== 'sim' && D.find(dev) ? D.state(D.find(dev).id).st : 'off';
+    if (s === 'on' || s === 'wait') box.appendChild(el('p', 'hwarn', 'บอร์ดเชื่อมต่อกับหน้านี้อยู่ Arduino IDE จะใช้พอร์ตไม่ได้ — กด “ตัดการเชื่อมต่อ” ก่อนอัปโหลด'));
+    const x = el('details', 'hcode', '<summary>ดูโค้ด</summary><pre></pre>'); x.querySelector('pre').textContent = code; box.appendChild(x);
+    const foot = el('div', 'hfoot'); foot.append(el('div', 'hnote', 'ใช้ได้กับ Arduino Uno / Nano และ ESP32'), btn('คัดลอกโค้ด', '', () => copyText(code)), btn('ดาวน์โหลด .ino', 'pri', () => {
+      const a = el('a'); a.href = URL.createObjectURL(new Blob([code], { type: 'text/plain' })); a.download = 'SoundNode_board.ino'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    })); body.appendChild(foot);
   }
   function copyText(s) { navigator.clipboard.writeText(s).then(() => toast('คัดลอกแล้ว'), () => prompt('คัดลอกข้อความนี้', s)); }
 
@@ -512,7 +533,7 @@ void loop() {
       const T = SH.tabs().filter((d) => d.kind !== 'macro');
       const groups = [
         { key: 'macros', title: 'จุดเชื่อมผสม', rows: SH.macros().map((m) => ({ v: m.uid, name: m.name, note: m.cat || '' })) },
-        { key: 'files', title: 'ไฟล์กราฟ', rows: T.filter((d) => d.kind !== 'ui').map((d) => ({ v: d.id, name: d.name })) },
+        { key: 'files', title: 'ไฟล์กราฟ', rows: T.filter((d) => d.kind !== 'ui').map((d) => ({ v: d.id, name: d.name, note: d.kind === 'board' ? 'ควบคุมบอร์ด' : '' })) },
         { key: 'files', title: 'จอ UI', rows: T.filter((d) => d.kind === 'ui').map((d) => ({ v: d.id, name: d.name })) },
         { key: 'signals', title: 'สัญญาณของโปรเจกต์', rows: SH.signals().map((s) => ({ v: s.name, name: s.name, note: s.params.length + ' พารามิเตอร์' })) },
       ];
@@ -536,7 +557,7 @@ void loop() {
     const p = src.pack, have = SH.macros(), sigs = SH.signals();
     const groups = [
       { key: 'macros', title: 'จุดเชื่อมผสม', rows: p.macros.map((m) => { const o = have.find((x) => x.uid === m.uid); return { v: m.uid, name: m.name || 'จุดเชื่อมผสม', note: o ? 'มีอยู่แล้ว — เลือก = แทนที่ “' + o.name + '”' : m.cat || '', on: !o }; }) },
-      { key: 'files', title: 'ไฟล์กราฟ', rows: p.files.map((f, i) => ({ v: i, name: f.name, note: 'เปิดเป็นแท็บใหม่', on: src.kind !== 'project', ui: f.kind === 'ui' })).filter((r) => !r.ui) },
+      { key: 'files', title: 'ไฟล์กราฟ', rows: p.files.map((f, i) => ({ v: i, name: f.name, note: (f.kind === 'board' ? 'ควบคุมบอร์ด · ' : '') + 'เปิดเป็นแท็บใหม่', on: src.kind !== 'project', ui: f.kind === 'ui' })).filter((r) => !r.ui) },
       { key: 'files', title: 'จอ UI', rows: p.files.map((f, i) => ({ v: i, name: f.name, note: SH.uiDoc() ? 'แทนที่จอ UI ที่มีอยู่' : '', on: !SH.uiDoc() && src.kind !== 'project', ui: f.kind === 'ui' })).filter((r) => r.ui) },
       { key: 'signals', title: 'สัญญาณ', rows: p.signals.map((s) => { const o = sigs.some((x) => x.name === s.name); return { v: s.name, name: s.name, note: o ? 'มีอยู่แล้ว — เลือก = แทนที่' : (s.params || []).length + ' พารามิเตอร์', on: !o }; }) },
     ];
@@ -567,6 +588,7 @@ void loop() {
   function open(v, name) {
     if (v === 'signals') { if (name) { sigS.cur = name; sigS.q = ''; } viewSignals(); const i = name && ov.querySelector('.hname'); if (i) { i.focus(); i.select(); } }
     else if (v === 'devices') { if (name && SH.devices.find(name)) devS.cur = SH.devices.find(name).id; viewDevices(); }
+    else if (v === 'firmware') viewFirmware(name);
     else if (v === 'lib') viewLib(); else viewIO(v === 'import' ? 'import' : 'export'); }
   window.SN_HUB = { menu, tabMenu, open, close, importFile, touch: (what) => { if (!view) return; if (what) { if (view[what]) view[what](); } else view.draw(); } };
 })();

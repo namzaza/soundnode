@@ -1,6 +1,7 @@
 /* SoundNode — ระบบอุปกรณ์กลาง (ทำงานที่หน้าหลัก: แอปหลัก และแอปที่ส่งออก)
  * อุปกรณ์ทุกชนิดส่งข้อมูลรูปเดียวกัน: (อุปกรณ์, ชื่อสัญญาณ, ค่า) → โหนดใน js/nodes/device.js
  *   pointer = เมาส์/นิ้ว · tilt = การเอียงเครื่อง (มีให้เสมอ ลบไม่ได้ เปิดเซนเซอร์เฉพาะเมื่อมีโหนดใช้)
+ *   board = บอร์ดที่ลงโปรแกรมกลางของ SoundNode แล้ว คุมขาด้วยไฟล์ “ควบคุมบอร์ด” (js/board.js)
  *   usb = บอร์ดผ่านสาย USB (Web Serial) · mqtt = อุปกรณ์ออนไลน์ (MQTT 3.1.1 ผ่าน WebSocket)
  * นิยามอุปกรณ์เก็บในโปรเจกต์ · รหัสผ่านและ “เคยกดเชื่อมต่อ” เก็บในเครื่องนี้เท่านั้น (ผูกกับที่อยู่ตัวกลาง)
  */
@@ -9,7 +10,8 @@
   const LOCAL = 'soundnode.devlocal';
   const BROKERS = [['wss://broker.hivemq.com:8884/mqtt', 'HiveMQ (สาธารณะ)'], ['wss://broker.emqx.io:8084/mqtt', 'EMQX (สาธารณะ)']];
   const BAUDS = [9600, 19200, 38400, 57600, 115200, 230400];
-  const KINDS = { pointer: 'เมาส์ / นิ้ว', tilt: 'การเอียงเครื่อง', usb: 'บอร์ดผ่านสาย USB', mqtt: 'อุปกรณ์ออนไลน์ (MQTT)' };
+  const KINDS = { pointer: 'เมาส์ / นิ้ว', tilt: 'การเอียงเครื่อง', board: 'บอร์ดที่คุมด้วยโหนด', usb: 'บอร์ดผ่านสาย USB', mqtt: 'อุปกรณ์ออนไลน์ (MQTT)' };
+  const BD = window.SN_BOARD;
   const SIGS = { pointer: ['X', 'Y', 'กด'], tilt: ['ซ้ายขวา', 'หน้าหลัง', 'ทิศ', 'แรงเขย่า', 'เขย่า'] };
   const BUILTIN = [{ id: 'mouse', name: 'เมาส์ / นิ้ว', kind: 'pointer' }, { id: 'tilt', name: 'การเอียงเครื่อง', kind: 'tilt' }];
   const rid = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
@@ -17,9 +19,10 @@
   const cleanTopic = (t) => String(t || '').replace(/[#+\u0000]/g, '').replace(/\/{2,}/g, '/').replace(/^\/|\/$/g, '').trim().slice(0, 120);
 
   function norm(d) {
-    if (!d || !d.id || (d.kind !== 'usb' && d.kind !== 'mqtt')) return null;
+    if (!d || !d.id || !['usb', 'mqtt', 'board'].includes(d.kind)) return null;
     const o = { id: String(d.id).slice(0, 40), name: String(d.name || KINDS[d.kind]).trim().slice(0, 40) || KINDS[d.kind], kind: d.kind };
-    if (d.kind === 'usb') o.baud = BAUDS.includes(+d.baud) ? +d.baud : 9600;
+    if (d.kind === 'board') o.baud = BD.BAUD;
+    else if (d.kind === 'usb') o.baud = BAUDS.includes(+d.baud) ? +d.baud : 9600;
     else { o.url = String(d.url || BROKERS[0][0]).trim().replace(/\/\/[^/@]*@/, '//').slice(0, 200); o.topic = cleanTopic(d.topic) || 'soundnode/' + rid(8); if (d.auth) o.auth = true; }
     return o;
   }
@@ -81,7 +84,7 @@
     };
   }
 
-  /* opt: onSignal({ id, name, kind, sig, val }) · onChange() (นิยามเปลี่ยน → บันทึก) · onStatus() · player */
+  /* opt: onSignal({ id, name, kind, sig, val }) · onPin(รหัสไฟล์, ขา, ค่า) · onChange() (นิยามเปลี่ยน → บันทึก) · onStatus() · player */
   function create(opt) {
     let defs = [];
     const R = new Map();                               // id → สถานะขณะทำงาน (ไม่บันทึก)
@@ -159,12 +162,70 @@
 
     /* ---------- บอร์ดผ่าน USB (Web Serial) ---------- */
     const usbTaken = new Set();
+    const encLine = new TextEncoder();
+    function writeLine(r, s) {
+      const line = encLine.encode(s + '\n');
+      r.q = (r.q || Promise.resolve()).then(async () => { if (!r.port || !r.port.writable) return; const w = r.port.writable.getWriter(); try { await w.write(line); } finally { w.releaseLock(); } }).catch(() => {});
+    }
+    /* ---------- บอร์ดที่คุมด้วยโหนด: หนึ่งบอร์ด = หนึ่งที่นั่ง (ไฟล์ที่รันอยู่เป็นเจ้าของได้ทีละไฟล์) ---------- */
+    const seats = new Map();                           // รหัสอุปกรณ์ หรือ 'sim@ไฟล์' → { ses, owner, sim }
+    function seat(id, write) {
+      let s = seats.get(id); if (s) return s;
+      s = { owner: null, sim: null };
+      s.ses = BD.session({
+        write,
+        onPin(p, v) { if (!s.sim) { const r = rt(id); r.vals.set(p, { v, t: performance.now() }); r.cnt++; } if (s.owner && opt.onPin) opt.onPin(s.owner, p, v); },
+        onState() { if (!s.sim) status(id, 'on', 'เชื่อมต่อแล้ว · ' + BD.TYPES[s.ses.info.type] + (s.ses.info.ver < BD.VER ? ' · โปรแกรมในบอร์ดเป็นรุ่นเก่า ควรลงใหม่' : '')); },
+      });
+      seats.set(id, s); return s;
+    }
+    const realSeat = (id) => seat(id, (l) => writeLine(rt(id), l));
+    function simSeat(doc, type) {
+      const id = 'sim@' + doc, s0 = seats.get(id); if (s0 && s0.sim.type === type) return s0;
+      if (s0) { s0.sim.halt(); seats.delete(id); }
+      const s = seat(id, (l) => s.sim.write(l)); const K = 'soundnode.ee.' + doc; s.sim = BD.sim(type, (l) => s.ses.line(l), { get() { try { return JSON.parse(localStorage.getItem(K)); } catch (e) { return null; } }, set(o) { try { localStorage.setItem(K, JSON.stringify(o)); } catch (e) {} } }); s.ses.opened(); return s;
+    }
+    const boards = () => [...seats].filter(([, s]) => !s.sim);
+    setInterval(() => { for (const s of seats.values()) s.ses.flush(); }, 33);
+    const NOFW = 'ยังไม่พบโปรแกรม SoundNode ในบอร์ดนี้ — ตัดการเชื่อมต่อแล้วลงโปรแกรมก่อน';
+    // สัญญาณชีพ: ใช้ตัวจับเวลาใน Worker เพราะแท็บที่ซ่อนอยู่ถูกเบราว์เซอร์หน่วงเวลา
+    let beating = false;
+    function startBeat() {
+      if (beating) return; beating = true;
+      const beat = () => boards().forEach(([id, s]) => { if (s.ses.beat() && rt(id).st === 'wait') { rt(id).nofw = true; status(id, 'wait', NOFW); } });
+      try { const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000)'], { type: 'text/javascript' })), w = new Worker(u); w.onmessage = beat; w.onerror = () => setInterval(beat, 1000); } catch (e) { setInterval(beat, 1000); }
+    }
+    addEventListener('pagehide', () => boards().forEach(([, s]) => s.ses.off()));
+    /* ที่จับบอร์ดของไฟล์ doc · cfg = { dev: 'sim' | รหัสอุปกรณ์, sim: 'uno' | 'esp32' } */
+    function pins(doc, cfg) {
+      const isSim = !cfg.dev || cfg.dev === 'sim', d = isSim ? null : byId(cfg.dev), ok = isSim || !!(d && d.kind === 'board');
+      const s = !ok ? null : isSim ? simSeat(doc, cfg.sim === 'esp32' ? 'esp32' : 'uno') : realSeat(d.id);
+      const mine = () => !!s && s.owner === doc;
+      return {
+        sim: s && s.sim, id: isSim ? 'sim' : cfg.dev, name: isSim ? 'บอร์ดจำลอง' : d ? d.name : '',
+        type: () => (s && s.ses.info ? s.ses.info.type : 'other'),
+        state: () => (!ok ? { st: 'error', msg: 'ไม่พบบอร์ดที่เลือกไว้ — เลือกใหม่ที่แผงขวา' } : isSim ? { st: 'on', msg: 'พร้อมใช้' } : { st: rt(d.id).st, msg: rt(d.id).msg, nofw: rt(d.id).nofw }),
+        owner: () => (s ? s.owner : null),
+        use(modes) { if (!s || (s.owner && s.owner !== doc)) return false; s.owner = doc; s.ses.use(modes); return true; },
+        out(p, v) { if (mine()) s.ses.out(p, v); },
+        stop() { if (mine()) { s.ses.stop(); s.owner = null; } },
+        pulse: (p, o, cb) => mine() && s.ses.pulse(p, o, cb), remember: (i, v) => mine() && s.ses.remember(i, v),
+        mem: () => (s ? s.ses.mem() : new Map()), forget: (i) => { if (s && (!s.owner || mine())) s.ses.remember(i, null); },
+        // กราฟที่เก็บในบอร์ดให้รันเอง · upload → Promise(null = สำเร็จ | เหตุผล)
+        graph: () => (s ? s.ses.graph() : null), canStore: () => !!s && s.ses.can(), text: () => (s ? s.ses.text() : []),
+        upload: async (b, crc, prog) => (!s || !s.ses.info ? 'ยังไม่ได้เชื่อมต่อบอร์ด' : s.owner ? 'บอร์ดกำลังถูกคุมสดอยู่ กดหยุดก่อน' : s.ses.upload(b, crc, prog)), graphDo(k) { if (s && !s.owner) s.ses.graphDo(k); },
+        val: (p) => (mine() ? s.ses.val(p) : null), outv: (p) => (mine() ? s.ses.outv(p) : null), err: (p) => (mine() ? s.ses.err(p) : null),
+      };
+    }
+    // ปิดไฟล์ หรือเปลี่ยนไปใช้บอร์ดอื่น → คืนทุกบอร์ดที่ไฟล์นี้ถืออยู่ (ปิดขาออก) ยกเว้น keep
+    function pinsFree(doc, keep) { for (const [id, s] of seats) { if (s.owner === doc && id !== keep) { s.ses.stop(); s.owner = null; } if (s.sim && id === 'sim@' + doc && id !== keep) { s.sim.halt(); s.ses.opened(); } } }
     async function usbOpen(d, port, r, gen) {
       await port.open({ baudRate: d.baud });
       if (gen !== r.gen) { port.close().catch(() => {}); return; }
-      usbTaken.add(port); r.port = port; r.tries = 0;
+      usbTaken.add(port); r.port = port; r.tries = 0; r.nofw = false;
+      const bs = d.kind === 'board' ? realSeat(d.id) : null;
       const inf = port.getInfo ? port.getInfo() : {}; setLoc(d, { on: true, vid: inf.usbVendorId, pid: inf.usbProductId });
-      status(d.id, 'on');
+      if (bs) { status(d.id, 'wait', 'กำลังตรวจโปรแกรมในบอร์ด…'); bs.ses.opened(); startBeat(); } else status(d.id, 'on');
       const dec = new TextDecoder(); let text = '', why = '';
       try {
         r.reader = port.readable.getReader();
@@ -173,10 +234,11 @@
           text += dec.decode(value, { stream: true });
           const L = text.split(/\r\n|\n|\r/); text = L.pop().slice(-2000);
           const cur = byId(d.id); if (!cur) break;
-          L.forEach((line) => parseLine(line).forEach(([s, v]) => put(cur, s, v)));
+          if (bs) { if (gen === r.gen) L.forEach((line) => bs.ses.line(line)); } else L.forEach((line) => parseLine(line).forEach(([s, v]) => put(cur, s, v)));
         }
       } catch (e) { why = /framing|parity|break|overrun/i.test(e && e.name || '') ? 'อ่านข้อมูลไม่ได้ — ตรวจความเร็ว (baud) ให้ตรงกับบอร์ด' : 'สาย USB หลุด'; }
       try { r.reader.releaseLock(); } catch (e) {}
+      if (bs) { await Promise.race([r.q, new Promise((f) => setTimeout(f, 400))]).catch(() => {}); if (r.port === port) bs.ses.closed(); }   // รอให้คำสั่งปิดขาออกไปถึงบอร์ดก่อนปิดพอร์ต
       try { await port.close(); } catch (e) {}
       usbTaken.delete(port); if (r.port === port) r.port = r.reader = null;
       if (gen === r.gen) status(d.id, 'error', why || 'บอร์ดหยุดส่งข้อมูล');
@@ -195,7 +257,7 @@
       usbOpen(d, port, r, gen).catch(() => { if (gen === r.gen) status(d.id, 'error', 'เปิดพอร์ตไม่ได้ — ปิด Serial Monitor หรือโปรแกรมอื่นที่ใช้บอร์ดอยู่'); });
       return true;
     }
-    if (navigator.serial && navigator.serial.addEventListener) navigator.serial.addEventListener('connect', () => setTimeout(() => defs.forEach((d) => { if (d.kind === 'usb' && rt(d.id).want && !rt(d.id).port) usbConnect(d, false); }), 400));
+    if (navigator.serial && navigator.serial.addEventListener) navigator.serial.addEventListener('connect', () => setTimeout(() => defs.forEach((d) => { if ((d.kind === 'usb' || d.kind === 'board') && rt(d.id).want && !rt(d.id).port) usbConnect(d, false); }), 400));
 
     /* ---------- อุปกรณ์ออนไลน์ (MQTT) ---------- */
     function netConnect(d) {
@@ -224,7 +286,8 @@
     }
 
     function drop(id) {
-      const r = rt(id); r.gen++; clearTimeout(r.timer); r.echo.clear();
+      const r = rt(id); if (seats.has(id)) seats.get(id).ses.off();
+      r.gen++; clearTimeout(r.timer); r.echo.clear(); r.nofw = false;
       if (r.net) { r.net.close(); r.net = null; }
       if (r.reader) { try { r.reader.cancel().catch(() => {}); } catch (e) {} }
     }
@@ -240,7 +303,6 @@
     function disconnect(id) { const d = byId(id), r = rt(id); r.want = false; drop(id); if (d && defs.includes(d)) setLoc(d, { on: false }); status(id, 'off'); }
 
     // ส่งสัญญาณออก → null = สำเร็จ · ข้อความ = เหตุผลที่ส่งไม่ได้
-    const encLine = new TextEncoder();
     function send(ref, sig, val) {
       const d = find(ref); if (!d) return 'ไม่พบอุปกรณ์';
       const r = rt(d.id); sig = String(sig ?? '').trim();
@@ -251,6 +313,7 @@
         if (!navigator.vibrate) return 'เครื่องนี้สั่งสั่นไม่ได้';
         navigator.vibrate(clamp(Math.round(+v || 200), 10, 5000)); return null;
       }
+      if (d.kind === 'board') return 'บอร์ดนี้คุมด้วยไฟล์ “ควบคุมบอร์ด”';
       if (r.st !== 'on') return 'อุปกรณ์ยังไม่ได้เชื่อมต่อ';
       const now = performance.now(); if (now - (r.winAt || 0) > 1000) { r.winAt = now; r.winN = 0; }
       if (++r.winN > 100) return 'ส่งถี่เกิน 100 ครั้งต่อวินาที — บางส่วนถูกข้าม';
@@ -261,8 +324,7 @@
         if (r.echo.size > 300) for (const [x, y] of r.echo) if (Date.now() - y.t > 8000) r.echo.delete(x);
       } else {
         if (!r.port || !r.port.writable) return 'ส่งไม่ได้ — สายหลุด';
-        const line = encLine.encode((sig && v !== '' ? sig + ':' + v : sig || v) + '\n');
-        r.q = (r.q || Promise.resolve()).then(async () => { if (!r.port || !r.port.writable) return; const w = r.port.writable.getWriter(); try { await w.write(line); } finally { w.releaseLock(); } }).catch(() => {});
+        writeLine(r, sig && v !== '' ? sig + ':' + v : sig || v);
       }
       r.sent++; return null;
     }
@@ -275,10 +337,10 @@
       list: () => all().map((d) => ({ ...d, builtin: BUILTIN.includes(d) })),
       defs: () => JSON.parse(JSON.stringify(defs)),
       find: (ref) => { const d = find(ref); return d && { ...d }; },
-      load(list) { defs.forEach((d) => drop(d.id)); R.clear(); dirty.clear(); defs = (Array.isArray(list) ? list : []).map(norm).filter((d, i, a) => d && !BUILTIN.some((b) => b.id === d.id) && a.findIndex((x) => x && x.id === d.id) === i); resume(defs); if (opt.onStatus) opt.onStatus(); },
+      load(list) { defs.forEach((d) => { drop(d.id); seats.delete(d.id); }); R.clear(); dirty.clear(); defs = (Array.isArray(list) ? list : []).map(norm).filter((d, i, a) => d && !BUILTIN.some((b) => b.id === d.id) && a.findIndex((x) => x && x.id === d.id) === i); resume(defs); if (opt.onStatus) opt.onStatus(); },
       merge(list) { const add = (Array.isArray(list) ? list : []).map(norm).filter((d) => d && !byId(d.id)); if (!add.length) return 0; defs.push(...add); resume(add); changed(); return add.length; },
       add(kind) {
-        const base = kind === 'usb' ? 'บอร์ด ' : 'ออนไลน์ '; let k = 1; while (all().some((d) => d.name === base + k)) k++;
+        const base = kind === 'mqtt' ? 'ออนไลน์ ' : 'บอร์ด '; let k = 1; while (all().some((d) => d.name === base + k)) k++;
         const d = norm({ id: 'v' + rid(10), kind, name: base + k }); defs.push(d); changed(); return d.id;
       },
       update(id, o) {
@@ -288,12 +350,12 @@
         if (a.url !== b.url || a.topic !== b.topic || a.baud !== b.baud || !!a.auth !== !!b.auth) { disconnect(id); rt(id).vals.clear(); }   // ตั้งค่าการเชื่อมต่อใหม่ → ให้ผู้ใช้กดเชื่อมต่อเอง
         changed(); return true;
       },
-      remove(id) { const i = defs.findIndex((d) => d.id === id); if (i < 0) return; const d = defs[i]; drop(id); defs.splice(i, 1); R.delete(id); delete local[lkey(d)]; saveLoc(); changed(); },
+      remove(id) { const i = defs.findIndex((d) => d.id === id); if (i < 0) return; const d = defs[i]; drop(id); seats.delete(id); defs.splice(i, 1); R.delete(id); delete local[lkey(d)]; saveLoc(); changed(); },
       secret: (id) => { const l = loc(byId(id) || { id }); return { user: l.user || '', has: !!l.pass }; },
       setSecret(id, user, pass) { const d = byId(id); if (d) setLoc(d, { user: String(user || ''), ...(pass != null ? { pass: String(pass) } : {}) }); },
-      connect, disconnect, send, watch,
+      connect, disconnect, send, watch, pins, pinsFree,
       need(id) { rt(id).need = performance.now(); },
-      state: (id) => { const r = rt(id); return { st: r.st, msg: r.msg, cnt: r.cnt, sent: r.sent, last: r.last }; },
+      state: (id) => { const r = rt(id); return { st: r.st, msg: r.msg, cnt: r.cnt, sent: r.sent, last: r.last, nofw: !!r.nofw }; },
       value: (id, sig) => { const c = rt(id).vals.get(String(sig ?? '').trim()); return c ? c.v : null; },
       values: (id) => [...rt(id).vals].map(([sig, c]) => ({ sig, v: c.v, t: c.t })).sort((a, b) => a.sig.localeCompare(b.sig, 'th')),
       sigs: (id) => { const d = byId(id); return [...new Set([...((d && SIGS[d.kind]) || []), ...rt(id).vals.keys()])]; },

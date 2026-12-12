@@ -56,6 +56,7 @@
     const d = SH.uiDoc();
     if (!d) { alert(NO_UI); return; }
     let o = savedOpts(d);
+    const simB = SH.graphs().filter((g) => g.board === 'sim').map((g) => g.name);
     const old = document.getElementById('xapp'); if (old) old.remove();
     const box = document.createElement('div'); box.id = 'xapp';
     box.innerHTML = `<div class="xbox">
@@ -69,7 +70,7 @@
         <label class="xr"><span>เลย์เอาต์เริ่มต้น</span><select data-k="layout">${d.layouts.map((L) => `<option value="${L.idx}">${esc(L.name)}</option>`).join('')}</select></label>
         <label class="xr"><span>ข้อความปุ่มเริ่ม (เบราว์เซอร์ให้เล่นเสียงหลังผู้ใช้แตะจอเท่านั้น)</span><input type="text" data-k="start" maxlength="40"></label>
         <label class="xr"><span>สีพื้นหลังหน้าเว็บ (รอบหน้าต่าง)</span><input type="color" data-k="bgPage" style="height:32px;width:70px;padding:0 2px;border-radius:7px;border:1px solid #3a3a43;background:#18181c"></label>
-        <div class="xnote">มือถือ/จอเล็ก จะแสดงเต็มหน้าจอเสมอ · ผู้เปิดเห็นเฉพาะจอ UI แก้ไขกราฟไม่ได้ · ไฟล์เสียงที่ใช้ถูกฝังไปด้วย · เปิดได้ไม่ต้องต่อเน็ต (ฟอนต์จะใช้ของเครื่องแทนถ้าออฟไลน์) · โค้ดในไฟล์ถูกบีบอัดและสลับไบต์ เปิดดูแล้วอ่านไม่ออก (ไม่ใช่การเข้ารหัสลับ)</div>
+        <div class="xnote">มือถือ/จอเล็ก จะแสดงเต็มหน้าจอเสมอ · ผู้เปิดเห็นเฉพาะจอ UI แก้ไขกราฟไม่ได้ · ไฟล์เสียงที่ใช้ถูกฝังไปด้วย · เปิดได้ไม่ต้องต่อเน็ต (ฟอนต์จะใช้ของเครื่องแทนถ้าออฟไลน์) · โค้ดในไฟล์ถูกบีบอัดและสลับไบต์ เปิดดูแล้วอ่านไม่ออก (ไม่ใช่การเข้ารหัสลับ)</div>${simB.length ? `<div class="xnote">⚠ ไฟล์ “${simB.map(esc).join('”, “')}” ยังใช้บอร์ดจำลอง แอปที่ส่งออกไม่มีที่ให้กดบอร์ดจำลอง — เลือกบอร์ดจริงที่แผงขวาของไฟล์นั้นก่อน</div>` : ''}
       </div>
       <div class="xf"><button class="test" title="เปิดแอปในแท็บใหม่ตามค่าที่ตั้งไว้ พร้อมแผงบันทึกการทำงานของโหนดคุม UI — ยังไม่ดาวน์โหลดไฟล์">🧪 ทดสอบแบบแอป</button><button class="no">ยกเลิก</button><button class="go">ส่งออก .html</button></div></div>`;
     document.body.appendChild(box);
@@ -111,9 +112,9 @@
       try { const r = await fetch(encodeURI(m[1])); if (r.ok) proj.audio[m[1]] = await SH.toDataURL(await r.arrayBuffer()); } catch (e) {}
     }
     const html = await get('index.html'), css = await get('css/style.css');
-    const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]).filter((s) => !/(shell|hub|pwa|export-app|player|perf|devices)\.js$/.test(s));
+    const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]).filter((s) => !/(shell|hub|pwa|export-app|player|perf|devices|boardvm|boardfw)\.js$/.test(s));
     const codes = await Promise.all(srcs.map(get));
-    const top = await Promise.all(['js/ui-runtime.js', 'js/devices.js', 'js/player.js'].map(get));
+    const top = await Promise.all(['js/ui-runtime.js', 'js/board.js', 'js/devices.js', 'js/player.js'].map(get));
     const body = html.slice(html.indexOf('<body'), html.lastIndexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '');
     const frameHtml = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><style>${css}</style></head>${body}<script>window.SN_EMBED="__SN_EMBED__";<\/script>${codes.map((c) => `<script>${safe(c)}<\/script>`).join('')}</body></html>`;
     const payload = { v: 1, css, top, frameHtml, project: proj, opts: { title: o.title, mode: o.mode, width: o.width, bar: !!o.bar, allowFs: !!o.allowFs, start: o.start, layout: o.layout, bgPage: o.bgPage, debug: !!o.debug } };
