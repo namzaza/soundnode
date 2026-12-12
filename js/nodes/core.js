@@ -64,6 +64,7 @@
     { id: 'timer', name: 'ตัวจับเวลา', icon: '⏱', types: ['timer_start', 'ev_timer', 'timer_ctl', 'timer_state', 'ev_tick', 'wait', 'cooldown'] },
     { id: 'time', name: 'วันและเวลา', icon: '📅', types: ['ts_now', 'ts_split', 'ts_make', 'ts_format', 'duration', 'time'] },
     { id: 'signal', name: 'สัญญาณ', icon: '📡', types: ['signal', 'ev_signal'] },
+    { id: 'device', name: 'อุปกรณ์', icon: '🔌', types: ['ev_device', 'dev_get', 'dev_send', 'compare', 'branch', 'multi', 'map', 'ev_key', 'ev_keyup', 'ev_midi'] },
     { id: 'math', name: 'คำนวณ', icon: '∑', types: ['number', 'math', 'expr', 'compare', 'logic', 'select', 'convert', 'func', 'map', 'smooth', 'random', 'random2', 'lfo'] },
     { id: 'physics', name: 'ฟิสิกส์ของเสียง', icon: '〰', types: ['standing', 'sweep', 'wavelen', 'sos', 'dbint', 'hzmidi', 'doppler', 'reverb', 'modam', 'clip', 'spectro', 'xyscope', 'fft', 'scope'] },
     { id: 'ui', name: 'กลุ่มควบคุม UI', icon: '▣', types: ['ev_ui', 'ui_state', 'ui_libon', 'ui_liboff', 'ui_layout', 'ui_text'] },
@@ -74,7 +75,11 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nowS = () => performance.now() / 1000;
 
-  const ramp = (param, v, ctx, tc = 0.01) => param.setTargetAtTime(v, ctx.currentTime, tc);
+  // หยุดกราฟอยู่ (เวลาเสียงไม่เดิน) → ตั้งค่าทันที ค่าไล่ตามเวลาจะไม่มีวันถึงและจอบนโหนดจะค้างค่าเก่า
+  const ramp = (param, v, ctx, tc = 0.01) => {
+    if (ctx.state === 'running') param.setTargetAtTime(v, ctx.currentTime, tc);
+    else { param.cancelScheduledValues(0); param.value = v; }
+  };
   const FONT = '"IBM Plex Sans Thai", "JetBrains Mono", monospace';
 
   const fmtV = (v) => {

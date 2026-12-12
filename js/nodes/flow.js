@@ -17,16 +17,16 @@
 
   DEFS.multi = {
     title: 'หลายสาขา', cat: 'flow',
-    desc: 'เลือกทางตามค่าของตัวแปรควบคุม (switch) เพิ่มสาขาได้',
+    desc: 'เลือกทางตามค่าของตัวแปรควบคุม (ตัวเลขหรือข้อความ) เพิ่มสาขาได้',
     inputs: [], outputs: [], exec: { in: true, outs: ['ค่าเริ่มต้น'] }, cases: true, rebuildOn: ['mode'],
     params: [
-      { key: 'x', label: 'ตัวแปรควบคุม', kind: 'num', def: 1, port: true },
+      { key: 'x', label: 'ตัวแปรควบคุม', kind: 'anyval', def: 1, port: true, anyval: true },
       { key: 'mode', label: 'เทียบแบบ', kind: 'select', def: 'eq', options: [['eq', 'เท่ากับค่า'], ['lt', 'น้อยกว่าค่า (ช่วง)']] },
       { key: 'cases', label: '', kind: 'cases', def: [1, 2] },
     ],
     run(n) {
-      const x = +n.pe.x, cs = n.params.cases || [];
-      const i = n.params.mode === 'lt' ? cs.findIndex((c) => x < c) : cs.findIndex((c) => Math.abs(c - x) < 1e-9);
+      const x = n.pe.x, cs = n.params.cases || [];
+      const i = n.params.mode === 'lt' ? cs.findIndex((c) => +x < +c) : cs.findIndex((c) => same(c, x));
       n._last = i + 1;
       return i + 1;
     },

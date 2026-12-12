@@ -188,8 +188,9 @@
         // โหลดล่วงหน้าเมื่อชื่อไฟล์เปลี่ยน (เช่น สถานีถัดไป) → ตอนเล่นจริงไม่ต้องรอ
         set(k, v) { if (k === 'amp') ramp(out.gain, v, ctx); else if (k === 'file' && v) AudioStore.get(ctx, String(v)); },
         play(name, done) {
+          const run = env.runId;
           AudioStore.get(ctx, name).then((buf) => {
-            if (dead) return;
+            if (dead || run !== env.runId) return;            // หยุดกราฟระหว่างโหลดไฟล์ → ไม่เล่น
             if (!buf) { done(null); return; }
             if (p.cut) stop();
             const s = ctx.createBufferSource(); s.buffer = buf; s.connect(out); s.start();
@@ -199,7 +200,7 @@
         },
         isCur: (s) => cur === s,
         playing: () => !!cur,
-        stop,
+        stop, runReset: stop,
         dispose() { dead = true; stop(); out.disconnect(); },
       };
     },
@@ -251,13 +252,14 @@
       { key: 'vol', label: 'ความดัง', kind: 'range', min: 0, max: 1, step: 0.01, def: 1, port: true },
       { key: 'cut', label: 'หยุดประโยคเดิมก่อน', kind: 'toggle', def: true, labels: ['ใช่', 'ไม่ (ต่อคิว)'] },
     ],
-    create(ctx) {
+    create(ctx, p, env) {
       let mine = 0;
       return {
         inputs: [], outputs: [],
-        running: () => ctx.state === 'running',
+        running: () => env.running(),
         add() { mine++; }, done() { mine = Math.max(0, mine - 1); },
         speaking: () => mine > 0,
+        runReset() { if (mine && TTS) TTS.cancel(); },
         dispose() { if (mine && TTS) TTS.cancel(); },
       };
     },
@@ -267,7 +269,7 @@
       n._text = text;
       if (!TTS) { n._err = 'เบราว์เซอร์นี้ไม่มีเสียงอ่าน'; env.log(`${n.title}: ${n._err}`, 'warn', n); return 0; }
       if (!text) return 0;
-      if (!n.audio.running()) { n._err = 'ปิดเสียงอยู่ — กด ▶ เริ่มเสียง'; return 0; }
+      if (!n.audio.running()) { n._err = 'หยุดอยู่ — กด ▶ รัน'; return 0; }
       loadVoices();
       const v = pickVoice(n.pe.lang);
       if (!v && ttsVoices.length) { n._err = `ไม่มีเสียงอ่าน${(LANGS.find((l) => l[0] === n.pe.lang) || ['', n.pe.lang])[1]}ในเครื่องนี้ (ลองเบราว์เซอร์ Edge)`; env.log(`${n.title}: ${n._err}`, 'warn', n); }
@@ -331,7 +333,7 @@
         if (!R.on) return;
         R.on = false;
         const secs = R.len / ctx.sampleRate, cb = R.done; R.done = null;
-        if (secs < 0.05) { env.toast('ยังไม่มีเสียงเข้า — ต่อไมโครโฟนเข้า ● เสียงเข้า แล้วเปิดเสียง'); R.chunks = [[], []]; return; }
+        if (secs < 0.05) { env.toast('ยังไม่มีเสียงเข้า — ต่อไมโครโฟนเข้า ● เสียงเข้า แล้วกด ▶ รัน'); R.chunks = [[], []]; return; }
         const name = String(p.name || 'เสียงบันทึก').trim() + '.wav';
         R.bytes = encodeWav(R.chunks, R.len, ctx.sampleRate); R.chunks = [[], []]; R.saving = true;
         AudioStore.put(ctx, name, R.bytes).then(() => {
@@ -365,7 +367,7 @@
       const i = n.audio.info();
       const mode = n.pe.mode === 'toggle' ? (i.on ? 'stop' : 'start') : n.pe.mode;
       if (mode === 'start') {
-        if (!i.running) env.toast('เปิดเสียงก่อน (▶ เริ่มเสียง) จึงจะบันทึกได้');
+        if (!i.running) env.toast('กด ▶ รัน ก่อน จึงจะบันทึกได้');
         n.audio.recStart(n.pe.max, () => env.later(0, n, 1));
       } else n.audio.recStop();
       return 0;

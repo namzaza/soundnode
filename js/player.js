@@ -44,10 +44,41 @@
     if (dbg) dbg.add(row);
   }
 
+  /* ---------- อุปกรณ์: เชื่อมต่อหลังผู้ใช้กดเริ่ม เฉพาะตัวที่กราฟใช้ ---------- */
+  let devOn = false, devBox = null, started = false;
+  const DEV = window.SN_DEVICES.create({ player: true, onSignal: (d) => each((a) => a.receiveDevice && a.receiveDevice(d)), onStatus: () => devBar() });
+  DEV.load(P.devices);
+  const devUsed = (() => {
+    const ids = new Set(), scan = (L) => (L || []).forEach((n) => { if (!/^(ev_device|dev_get|dev_send)$/.test(n.type)) return; const d = (n.params || n.p || {}).dev; if (d) ids.add(d); else DEV.defs().forEach((x) => ids.add(x.id)); });
+    docs.forEach((d) => scan(d.nodes)); (P.macros || []).forEach((m) => scan((m.graph || {}).nodes));
+    return ids;
+  })();
+  function devStart() {
+    devOn = true; if (devUsed.has('tilt')) DEV.connect('tilt');
+    DEV.defs().filter((d) => devUsed.has(d.id)).forEach((d) => { if (d.kind === 'mqtt') DEV.connect(d.id); });
+    devBar();
+  }
+  // แถบเล็กมุมล่าง: อุปกรณ์ที่ต้องให้ผู้ใช้กดเชื่อมต่อเอง (เลือกบอร์ด / ใส่รหัสผ่าน)
+  function devBar() {
+    if (!devOn) return;
+    const L = DEV.defs().filter((d) => { const s = DEV.state(d.id).st; return devUsed.has(d.id) && s !== 'on' && !(d.kind === 'mqtt' && s === 'wait'); });
+    if (!devBox) { devBox = document.createElement('div'); devBox.className = 'pldev'; document.body.appendChild(devBox); }
+    devBox.innerHTML = ''; devBox.hidden = !L.length;
+    L.forEach((d) => {
+      const b = document.createElement('button'); b.textContent = '🔌 เชื่อมต่อ ' + d.name; b.title = DEV.state(d.id).msg || '';
+      b.addEventListener('click', () => {
+        if (d.auth && !DEV.secret(d.id).user) { const u = prompt('ชื่อผู้ใช้ของตัวกลาง ' + d.url); if (!u) return; DEV.setSecret(d.id, u, prompt('รหัสผ่าน') || ''); }
+        DEV.connect(d.id);
+      });
+      const m = document.createElement('span'); m.textContent = DEV.state(d.id).msg; const r = document.createElement('div'); r.append(b, m); devBox.appendChild(r);
+    });
+  }
+
   /* ---------- ตัวจัดการที่กรอบกราฟเรียกใช้ (ชุดย่อยของ SN_SHELL ในแอปหลัก) ---------- */
   const SH = window.SN_SHELL = {
-    player: true,
+    player: true, started: () => started, runAll: () => [],
     project: P.name || '',
+    devices: DEV,
     tabs: () => graphs.map((d) => ({ id: d.id, kind: 'graph', name: d.name, named: true, cur: false, loaded: true, live: true })),
     get: (id) => graphs.find((d) => d.id === id),
     load: (id) => JSON.parse(JSON.stringify(docs.get(id) || null)),
@@ -154,12 +185,13 @@
   // เริ่ม: เบราว์เซอร์ให้เล่นเสียงได้หลังผู้ใช้แตะจอเท่านั้น
   const start = root.querySelector('.plstart');
   start.querySelector('button').addEventListener('click', () => {
-    each((a) => { try { a.ctx && a.ctx.resume(); } catch (e) {} });
+    started = true; each((a) => { try { a.setRun(true); } catch (e) {} });
+    devStart();
     if (O.mode === 'full') document.documentElement.requestFullscreen().catch(() => {});
     start.remove();
   });
   // เสียงหยุดเองเมื่อสลับแท็บ/ล็อกจอ (บางเบราว์เซอร์) → แตะครั้งถัดไปเปิดต่อ
-  addEventListener('pointerdown', () => each((a) => { try { if (a.ctx && a.ctx.state === 'suspended') a.ctx.resume(); } catch (e) {} }), { capture: true });
+  addEventListener('pointerdown', () => started && each((a) => { try { if (a.ctx && a.ctx.state === 'suspended') a.ctx.resume(); } catch (e) {} }), { capture: true });
 
   /* ---------- แป้นพิมพ์: ปุ่มลัดบนจอ UI + อีเวนต์แป้นพิมพ์ในกราฟ ---------- */
   addEventListener('keydown', (e) => {

@@ -125,6 +125,7 @@
         },
         seek(sec) { const was = !!src; halt(); offset = clamp(sec, 0, Math.max(0, dur() - 0.01)); if (was) go(); },
         restart() { this_.seek(0); if (!src) go(); },
+        runReset() { this_.seek(0); ended = false; },          // หยุดกราฟ → รันครั้งหน้าเริ่มเพลงจากต้น
         dispose() { dead = true; halt(); out.disconnect(); },
       });
       load(p.file);
@@ -155,22 +156,32 @@
     params: [{ key: 'gain', label: 'อัตราขยาย', kind: 'range', min: 0, max: 4, step: 0.01, def: 1, port: true }],
     create(ctx, p, env) {
       const out = ctx.createGain(); out.gain.value = p.gain;
-      let stream = null, src = null, dead = false;
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        env.toast('เบราว์เซอร์นี้ใช้ไมโครโฟนไม่ได้ (ต้องเปิดผ่าน localhost หรือ https)');
-      } else {
+      let stream = null, src = null, dead = false, asking = false, told = false;
+      const close = () => { if (src) src.disconnect(); if (stream) stream.getTracks().forEach((t) => t.stop()); src = stream = null; };
+      // ขอไมค์เฉพาะตอนรัน · หยุด = คืนไมค์ทันที (ไฟไมค์ของเบราว์เซอร์ดับ)
+      const sync = () => {
+        if (dead || ctx.state !== 'running') { close(); return; }
+        if (stream || asking) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          if (!told) env.toast('เบราว์เซอร์นี้ใช้ไมโครโฟนไม่ได้ (ต้องเปิดผ่าน localhost หรือ https)');
+          told = true; return;
+        }
+        asking = true;
         navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
           .then((s) => {
-            if (dead) { s.getTracks().forEach((t) => t.stop()); return; }
+            asking = false;
+            if (dead || ctx.state !== 'running') { s.getTracks().forEach((t) => t.stop()); return; }
             stream = s; src = ctx.createMediaStreamSource(s); src.connect(out);
-            env.toast('🎙 ไมโครโฟนพร้อมใช้งาน');
+            if (!told) env.toast('🎙 ไมโครโฟนพร้อมใช้งาน');
+            told = true;
           })
-          .catch((e) => env.toast('เปิดไมโครโฟนไม่ได้: ' + e.message));
-      }
+          .catch((e) => { asking = false; env.toast('เปิดไมโครโฟนไม่ได้: ' + e.message); });
+      };
+      ctx.addEventListener('statechange', sync); sync();
       return {
         inputs: [], outputs: [out],
         set(k, v) { if (k === 'gain') ramp(out.gain, v, ctx); },
-        dispose() { dead = true; if (stream) stream.getTracks().forEach((t) => t.stop()); if (src) src.disconnect(); out.disconnect(); },
+        dispose() { dead = true; ctx.removeEventListener('statechange', sync); close(); out.disconnect(); },
       };
     },
   };
@@ -258,7 +269,7 @@
           o.onended = () => { if (S.o === o) { S.o = null; S.on = false; } o.disconnect(); };
           return d;
         },
-        halt,
+        halt, runReset: halt,
         set(k, v) { if (k === 'amp' && S.on) out.gain.setTargetAtTime(v, ctx.currentTime, 0.01); },
         now() { if (!S.on) return null; const u = clamp((ctx.currentTime - S.t0) / S.dur, 0, 1); return [S.log ? S.f0 * Math.pow(S.f1 / S.f0, u) : S.f0 + (S.f1 - S.f0) * u, u]; },
         dispose() { halt(); out.disconnect(); },
@@ -310,6 +321,7 @@
           const t = ctx.currentTime; v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(0, t, now ? 0.005 : 0.08);
           v.o.stop(t + (now ? 0.05 : 0.6)); v.o.onended = () => { v.o.disconnect(); v.g.disconnect(); };
         },
+        runReset() { this.down.clear(); for (const m of [...voices.keys()]) this.off(m, true); },
         dispose() { midiStop(); for (const m of [...voices.keys()]) this.off(m, true); out.disconnect(); },
       };
     },
@@ -387,7 +399,7 @@
     ],
     create(ctx, p) {
       const out = ctx.createGain();
-      return { inputs: [], outputs: [out], play() { playSfx(ctx, out, p.kind, +p.pitch || 1, +p.amp); }, test() { if (ctx.state !== 'running') ctx.resume(); this.play(); }, dispose() { out.disconnect(); } };
+      return { inputs: [], outputs: [out], play() { playSfx(ctx, out, p.kind, +p.pitch || 1, +p.amp); }, test() { this.play(); }, dispose() { out.disconnect(); } };
     },
     run(n) { n.audio.play(); n._last = n.pe.kind; n._cnt = (n._cnt || 0) + 1; return 0; },
     readout(n) { return n._last == null ? notYet : `<b>เล่น</b> ${esc((SFX.find((s) => s[0] === n._last) || ['', n._last])[1])} · ${n._cnt} ครั้ง`; },

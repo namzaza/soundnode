@@ -127,9 +127,10 @@
         fire: (n, out) => M.fire(n, out),
         fireNow: (n, out) => { M.steps = 0; M.fire(n, out); },
         later: (sec, n, out, ok) => {
-          const h = setTimeout(() => {
+          if (!env.running()) return;
+          const run = env.runId, h = setTimeout(() => {
             M.timers.delete(h);
-            if (M.dead || !M.alive() || (ok && !ok())) return;
+            if (run !== env.runId || M.dead || !M.alive() || (ok && !ok())) return;
             n._ran = performance.now(); M.steps = 0; M.fire(n, out);
           }, Math.max(0, +sec || 0) * 1000);
           M.timers.add(h);
@@ -270,6 +271,10 @@
       if (r == null) return;
       if (Array.isArray(r)) r.forEach((i) => this.fire(n, i)); else this.fire(n, r);
     }
+    runReset() {                                      // หยุดกราฟหลัก → ตัวจับเวลา/เสียงข้างในหยุดด้วย
+      this.timers.forEach((h) => clearTimeout(h)); this.timers.clear();
+      for (const n of this.nodes.values()) if (n.audio && n.audio.runReset) n.audio.runReset();
+    }
     dispose() {
       this.dead = true;
       this.timers.forEach((h) => clearTimeout(h)); this.timers.clear();
@@ -295,7 +300,7 @@
       create(ctx, pe, env) {
         const M = new Inst(m, ctx, env, ((env && env._mcDepth) || 0) + 1);
         Object.defineProperty(pe, '_mc', { value: M, configurable: true, enumerable: false });
-        return { inputs: M.ain, outputs: M.aout, dispose() { M.dispose(); } };
+        return { inputs: M.ain, outputs: M.aout, runReset() { M.runReset(); }, dispose() { M.dispose(); } };
       },
       compute(n) { const M = n.pe._mc; return M ? M.frame(n) : m.outs.map(() => null); },
       run(n) { const M = n.pe._mc; if (M) M.start(n); return null; },

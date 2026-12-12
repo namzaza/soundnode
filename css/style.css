@@ -310,6 +310,8 @@ body.shell { margin: 0; overflow: hidden; background: #151518; }
 #canvas.flow .flowline.v { stroke: rgba(255, 255, 255, .7); stroke-width: 1.8; stroke-dasharray: 0 9; animation-duration: .9s; }
 #canvas.flow .wg.idle .flowline { animation-play-state: paused; opacity: .15; }
 #canvas.flow .wg.idle .wire { opacity: .35; }
+/* หยุดอยู่: ไม่มีอะไรไหลบนเส้น */
+#canvas.stopped .flowline { display: none !important; }
 @keyframes flow { to { stroke-dashoffset: -30; } }
 #canvas.flow .flowline.v { animation-name: flowv; }
 @keyframes flowv { to { stroke-dashoffset: -18; } }
@@ -974,3 +976,33 @@ a.by:hover { color: var(--text); border-color: #4a4a54; }
 .nerr { margin: 0 8px 8px; padding: 4px 7px; border-radius: 4px; background: #4a1d1b; color: #ffb9b3; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
 .prm.driven .dd { pointer-events: none; color: var(--c-src); }
 .hubtab .hubck i { width: 15px; height: 15px; margin-right: 3px; border: 1px solid #6a6a78; border-radius: 4px; font-size: 11px; line-height: 13px; } .hubtab .hubck[aria-checked=true] i { background: #c3b4f4; border-color: #c3b4f4; color: #1b1530; }
+
+/* ---------- การจัดการอุปกรณ์ (☰) ---------- */
+.hubw.hdev { width: min(800px, 100%); height: min(680px, 100%); }
+.hdev .hr.hscroll { gap: 8px; } .hdev .hr > * { flex: none; }
+.dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #5d5d69; } .dot.on { background: #58d68d; } .dot.wait { background: #f2c14e; } .dot.error { background: #f3736b; } .dot.idle { background: transparent; box-shadow: inset 0 0 0 1.5px #58d68d; }
+.hbig { font-size: 15px; } .hline { display: flex; align-items: center; gap: 6px; } .hline > input, .hline > select { flex: 1; }
+.hstat { display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 5px 6px 5px 12px; background: #1b1b1f; border-radius: 8px; } .hstat span { flex: 1; line-height: 1.45; }
+.hubw p.hsub { font-size: 11.5px; color: var(--muted); } .hubw p.hwarn { font-size: 11.5px; color: #f2c98a; }
+.hvals { max-height: 190px; overflow-y: auto; background: #1b1b1f; border-radius: 8px; padding: 4px 12px; }
+.hval { display: flex; gap: 12px; justify-content: space-between; padding: 4px 0; } .hval + .hval { border-top: 1px solid #2a2a31; } .hval b { font: 12px var(--mono); overflow-wrap: anywhere; text-align: right; } .hval.new b { color: #8ff0b8; }
+.hres { font-size: 11.5px; color: #8ff0b8; } .hres.bad { color: #f3958f; } .hres:empty { display: none; }
+.hcode summary { cursor: pointer; padding: 4px 0; } .hcode pre { margin: 4px 0 8px; padding: 10px 12px; max-height: 240px; overflow: auto; background: #18181c; border-radius: 8px; font: 11px/1.55 var(--mono); user-select: text; }
+/* แอปที่ส่งออก: ปุ่มเชื่อมต่ออุปกรณ์ */
+.pldev { position: fixed; left: 12px; bottom: 12px; z-index: 20; display: flex; flex-direction: column; gap: 6px; font: 12px/1.4 "IBM Plex Sans Thai", Inter, system-ui, sans-serif; } .pldev[hidden] { display: none; }
+.pldev div { display: flex; align-items: center; gap: 8px; } .pldev span { max-width: 260px; color: #d8d8e0; text-shadow: 0 1px 2px #000; } .pldev button { height: 34px; padding: 0 14px; border: 1px solid #4a4a55; border-radius: 8px; background: #26262c; color: #fff; font: inherit; cursor: pointer; }
+
+/* ---------- ตัวตรวจการประมวลผล (js/perf.js) ---------- */
+#perf { position: fixed; z-index: 150; width: 336px; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px); display: flex; flex-direction: column; background: #1f1f24; border: 1px solid #3a3a44; border-radius: 11px; box-shadow: 0 18px 50px rgba(0,0,0,.55); color: var(--text); font-size: 12px; overflow: hidden; }
+#perf header { flex: none; display: flex; align-items: center; height: 36px; padding: 0 5px 0 12px; background: var(--panel); cursor: move; touch-action: none; user-select: none; } #perf header b { flex: 1; font-weight: 600; }
+#perf header button { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: #b9b9c4; font-size: 17px; cursor: pointer; } #perf header button:hover { background: #34343c; color: #fff; }
+#perf .pb { padding: 10px 12px 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3d3d46 transparent; }
+#perf .pload { display: flex; align-items: baseline; gap: 8px; } #perf .pload b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; } #perf .pload span { font-weight: 600; } #perf .pload em { margin-left: auto; font-style: normal; color: var(--muted); font-size: 11px; }
+#perf .lv0 { color: #7fe0a8; } #perf .lv1 { color: #f2c14e; } #perf .lv2 { color: #f3736b; }
+#perf canvas { display: block; width: 100%; height: 54px; margin: 6px 0 8px; background: #18181c; border-radius: 6px; }
+#perf dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0; } #perf dt { color: var(--muted); } #perf dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#perf h5 { display: flex; margin: 12px 0 3px; font-size: 11px; font-weight: 600; color: var(--muted); } #perf h5 span { margin-left: auto; font-weight: 400; }
+#perf .prow { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 2px 7px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; text-align: left; overflow: hidden; } #perf button.prow { cursor: pointer; } #perf button.prow:hover { background: #2a2a31; }
+#perf .prow i { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--c, #c3b4f4); border-radius: 2px; } #perf .prow span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #perf .prow em { font: normal 10.5px var(--mono); color: var(--muted); } #perf .prow em + em { min-width: 50px; text-align: right; color: var(--text); }
+#perf p { margin: 10px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
+#perf button:focus-visible { outline: 2px solid var(--c-src); outline-offset: -2px; }

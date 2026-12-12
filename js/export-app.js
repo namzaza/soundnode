@@ -42,7 +42,7 @@
       if (!document.body.contains(box)) return false;
       testUrl = URL.createObjectURL(r.blob);
       const f = document.createElement('iframe');
-      f.allow = 'autoplay; fullscreen; microphone'; f.allowFullscreen = true; f.src = testUrl;
+      f.allow = 'autoplay; fullscreen; microphone; serial; accelerometer; gyroscope; magnetometer'; f.allowFullscreen = true; f.src = testUrl;
       const b = box.querySelector('.xtb'); b.innerHTML = ''; b.appendChild(f);
       f.addEventListener('load', () => { try { f.contentWindow.focus(); f.contentWindow.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !f.contentDocument.fullscreenElement) closeTest(); }); } catch (e) {} });
       return true;
@@ -111,9 +111,9 @@
       try { const r = await fetch(encodeURI(m[1])); if (r.ok) proj.audio[m[1]] = await SH.toDataURL(await r.arrayBuffer()); } catch (e) {}
     }
     const html = await get('index.html'), css = await get('css/style.css');
-    const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]).filter((s) => !/(shell|hub|pwa|export-app|player)\.js$/.test(s));
+    const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]).filter((s) => !/(shell|hub|pwa|export-app|player|perf|devices)\.js$/.test(s));
     const codes = await Promise.all(srcs.map(get));
-    const top = await Promise.all(['js/ui-runtime.js', 'js/player.js'].map(get));
+    const top = await Promise.all(['js/ui-runtime.js', 'js/devices.js', 'js/player.js'].map(get));
     const body = html.slice(html.indexOf('<body'), html.lastIndexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '');
     const frameHtml = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><style>${css}</style></head>${body}<script>window.SN_EMBED="__SN_EMBED__";<\/script>${codes.map((c) => `<script>${safe(c)}<\/script>`).join('')}</body></html>`;
     const payload = { v: 1, css, top, frameHtml, project: proj, opts: { title: o.title, mode: o.mode, width: o.width, bar: !!o.bar, allowFs: !!o.allowFs, start: o.start, layout: o.layout, bgPage: o.bgPage, debug: !!o.debug } };

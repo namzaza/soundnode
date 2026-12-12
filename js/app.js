@@ -49,17 +49,43 @@
   limiter.attack.value = 0.002; limiter.release.value = 0.12;
   master.connect(limiter); limiter.connect(ctx.destination);
 
+  /* ---------- รัน / หยุด ----------
+   * หยุดอยู่ = ไม่คำนวณ ไม่มีอีเวนต์ ไม่มีเสียง (แก้กราฟได้ตามปกติ) · รัน = เริ่มใหม่จากอีเวนต์ “เริ่มทำงาน” */
+  let running = false, settle = 0;
+  const STOPPED = 'หยุดอยู่ — กด ▶ รัน (Space) ก่อน';
+  const touch = () => { settle = 60; };                    // แก้กราฟขณะหยุด → วาดจอ/ป้ายบนโหนดใหม่ช่วงสั้น ๆ แล้วนิ่ง
+  const wakeAudio = () => { if (running && ctx.state !== 'running') ctx.resume(); };
+  function setRun(on) {
+    if (closed) return;
+    on = !!on;
+    if (on !== running) {
+      running = on; env.runId++;                            // งานที่ตั้งเวลาไว้จากรอบก่อนใช้ไม่ได้แล้ว
+      [timers, keyEvents, busEvents, varEvents, sigEvents].forEach((q) => { q.length = 0; }); namedTimers.clear();
+      startPending = on;
+      for (const n of state.nodes.values()) {
+        if (on) n._next = null;
+        else if (n.audio.runReset) try { n.audio.runReset(); } catch (e) { console.error(e); }
+      }
+      if (!on) checkRefs();
+      touch();
+    }
+    if (on) ctx.resume(); else ctx.suspend();
+    updatePower();
+  }
+
   /* ================= สถานะ ================= */
   const canvas = $('#canvas'), world = $('#world'), wg = $('#wg'), wl = $('#wl'), tmp = $('#tmp'), menu = $('#menu'), pop = $('#pop');
   const state = { nodes: new Map(), conns: [], vars: [], view: { x: 60, y: 60, k: 1 }, sel: new Set(), preset: null, uid: 1, flow: true };
   const uid = (p) => p + (state.uid++).toString(36);
   const bumpUid = (id) => { const m = /^[nc]([0-9a-z]+)$/.exec(id); if (m) state.uid = Math.max(state.uid, parseInt(m[1], 36) + 1); };
   const env = { master, toast, vars: () => state.vars, locals: new Map(), setVar, addVar, listOf, listEdit, signal, sigDef, fire, later, log: (...a) => log(...a), pulling: false,
-    emit: (kind, data) => { busEvents.push({ kind, data }); },
+    runId: 0, running: () => running,
+    emit: (kind, data) => { if (running) busEvents.push({ kind, data }); },
     fireNow: (n, out) => fireNow(n, out),
     varType: (name) => { const v = state.vars.find((x) => x.name === name); return v ? v.type : null; },
     srcType: (n, key) => srcType(n, key),
     setParam: (n, k, v) => { setParam(n, k, v, true); if (n.ctl[k]) n.ctl[k](v); },
+    usedBy: (n) => usedBy(n),
     nodes: () => state.nodes };
   let varsDirty = false;
 
@@ -119,7 +145,7 @@
     if (SH && SH.broadcast) { try { k += SH.broadcast(DOC_ID, String(name), JSON.parse(JSON.stringify(vals))); } catch (e) {} }
     return k;
   }
-  function receiveSignal(name, vals, from) { if (!closed) sigEvents.push({ name: String(name), vals, from }); }
+  function receiveSignal(name, vals, from) { if (closed || !running) return false; sigEvents.push({ name: String(name), vals, from }); return true; }
 
   /* ---------- จุดเชื่อมผสม: นิยามของโปรเจกต์ (เก็บที่ตัวจัดการแท็บ · เปิดหน้าเดี่ยวเก็บในเครื่อง) ---------- */
   const MC = window.SN_MACRO;
@@ -417,7 +443,7 @@
 
   // ค่าที่ผู้ใช้ปรับเอง → params, ค่าที่ใช้จริง → pe (ถูกแทนด้วยเส้นตัวเลขได้)
   function setParam(n, k, v, commit) {
-    n.params[k] = v;
+    n.params[k] = v; touch();
     if (!n.driven.has(k)) { n.pe[k] = v; if (n.audio.set) n.audio.set(k, v); }
     if (commit) {
       const def = DEFS[n.type];
@@ -432,7 +458,20 @@
   }
 
   /* ================= เครื่องคำนวณค่าตัวเลข (dataflow) ================= */
-  let order = [], vin = new Map(), orderDirty = true;
+  let order = [], vin = new Map(), orderDirty = true, useMap = new Map();
+  /* ค่าจากโหนดนี้ถูกใช้อย่างไร: null = ไม่ได้ต่อ · 'run' = ใช้เฉพาะตอนเส้นขาวมาถึง · 'live' = ต้องใช้ต่อเนื่อง (เสียง จอแสดงผล อีเวนต์ที่เฝ้าค่า) */
+  function usedBy(n) {
+    if (state.nodes.get(n.id) !== n) return 'live';      // อยู่ข้างในจุดเชื่อมผสม
+    if (useMap.has(n.id)) return useMap.get(n.id);
+    useMap.set(n.id, null); let r = null;
+    for (const c of state.conns) {
+      if (c.kind !== 'v' || c.from !== n.id || c.bad) continue;
+      const B = state.nodes.get(c.to), D = B && DEFS[B.type]; if (!D) continue;
+      const u = D.poll ? 'live' : D.exec ? (D.compute ? 'live' : 'run') : D.compute && !D.create ? usedBy(B) : 'live';
+      if (u === 'live') { r = u; break; } if (u) r = u;
+    }
+    useMap.set(n.id, r); return r;
+  }
   function graphChanged() { orderDirty = true; }
 
   function computeOrder() {
@@ -460,7 +499,7 @@
       if (A && r && r._src) r._src.textContent = `${shownTitle(A)} - ${(DEFS[A.type].vouts || [])[portNum(c.fp)] || ''}`;
     }
     order.forEach((n, i) => { n.ordEl.textContent = i + 1; });
-    orderDirty = false;
+    orderDirty = false; useMap.clear();
   }
 
   function paramDef(n, k) { return DEFS[n.type].params.find((d) => d.key === k); }
@@ -516,13 +555,27 @@
     return inactive;
   }
 
+  /* ---------- ตัวตรวจการประมวลผล: วัดเฉพาะตอนเปิดหน้าต่าง (PERF = null = ไม่วัด ไม่เสียเวลา) ---------- */
+  let PERF = null;
+  const perfReset = () => { PERF = { at: nowMs(), frames: 0, total: 0, max: 0, nodes: new Map() }; };
+  function perfAdd(n, ms, run) { let o = PERF.nodes.get(n.id); if (!o) PERF.nodes.set(n.id, o = { ms: 0, runs: 0 }); o.ms += ms; if (run) o.runs++; }
+  function perfFrame(t0) { if (!PERF) return; const ms = nowMs() - t0; PERF.frames++; PERF.total += ms; if (ms > PERF.max) PERF.max = ms; }
+  // อ่านผลแล้วเริ่มนับรอบใหม่ (หน่วย: ms และครั้ง ต่อวินาที)
+  function perfRead() {
+    if (!PERF) { perfReset(); return null; }
+    const P = PERF, s = Math.max(0.001, (nowMs() - P.at) / 1000); perfReset();
+    return { fps: P.frames / s, busy: P.total / s, frame: P.frames ? P.total / P.frames : 0, max: P.max, count: state.nodes.size, audio: [...state.nodes.values()].filter((n) => n.audio.inputs.length || n.audio.outputs.length).length,
+      audioOn: running && ctx.state === 'running', latency: ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000,
+      nodes: [...P.nodes].filter(([id]) => state.nodes.has(id)).map(([id, o]) => ({ id, title: shownTitle(state.nodes.get(id)), cat: DEFS[state.nodes.get(id).type].cat, ms: o.ms / s, runs: o.runs / s })) };
+  }
   function evalNode(n, t) {
-    const def = DEFS[n.type];
+    const def = DEFS[n.type], t0 = PERF ? nowMs() : 0;
     const inactive = applyInputs(n);
     if (def.compute) {
       if (inactive) n.vout = n.vout.map(() => null);
       else { try { n.vout = def.compute(n, t, env); } catch (e) { n.vout = n.vout.map(() => 0); } }
     }
+    if (PERF) perfAdd(n, nowMs() - t0);
   }
 
   function evaluate(t, tick) {
@@ -547,6 +600,7 @@
       if (!nm && !wired) return n._ran && n.type !== 'ev_var' ? 'ยังไม่ได้เลือกตัวแปร' : null;
       return has(nm) ? null : nm ? 'ไม่พบตัวแปร ' + q(nm) : 'ไม่พบตัวแปร (ชื่อที่ต่อเข้ามาว่าง)';
     }
+    if (DEFS[n.type] && DEFS[n.type].check) return DEFS[n.type].check(n);
     if (isSigNode(n)) return n.params.name && !sigDef(n.params.name) ? 'ไม่พบสัญญาณ ' + q(n.params.name) : null;
     const L = DEFS[n.type] && DEFS[n.type].params.find((d) => d.kind === 'listsel');
     if (L) return !n.driven.has(L.key) && n.params[L.key] && !has(n.params[L.key]) ? 'ไม่พบตัวแปร ' + q(n.params[L.key]) : null;
@@ -555,9 +609,8 @@
     return null;
   }
   function checkRefs() {
-    const run = ctx.state === 'running';
     for (const n of state.nodes.values()) {
-      const msg = run ? refError(n) : null; if (msg === (n._refErr || null) && (!msg || n.errEl.isConnected)) continue;
+      const msg = running ? refError(n) : null; if (msg === (n._refErr || null) && (!msg || n.errEl.isConnected)) continue;
       const fresh = msg && msg !== n._refErr; n._refErr = msg;
       n.el.classList.toggle('bad', !!msg);
       if (!msg) { if (n.errEl) n.errEl.remove(); continue; }
@@ -590,9 +643,10 @@
     const def = DEFS[n.type];
     stamp++; env.pulling = true;
     try { pull(n, 0); } finally { env.pulling = false; }
-    n._ran = nowMs();
+    const t0 = n._ran = nowMs();
     let r = null;
     try { r = def.run ? def.run(n, env, inIdx) : 0; } catch (e) { console.error(e); r = null; }
+    if (PERF) perfAdd(n, nowMs() - t0, true);
     if (r == null) return;
     if (Array.isArray(r)) r.forEach((i) => fire(n, i)); else fire(n, r);
   }
@@ -606,8 +660,8 @@
     }
     applyInputs(n);
   }
-  function later(sec, n, out, ok) { timers.push({ at: nowMs() + Math.max(0, +sec || 0) * 1000, n, out, ok }); }
-  function fireNow(n, out) { steps = 0; n._ran = nowMs(); fire(n, out); }
+  function later(sec, n, out, ok) { if (running) timers.push({ at: nowMs() + Math.max(0, +sec || 0) * 1000, n, out, ok }); }
+  function fireNow(n, out) { if (!running) return; steps = 0; n._ran = nowMs(); fire(n, out); }
   const alive = (n) => state.nodes.get(n.id) === n;
 
   function runEvents() {
@@ -617,7 +671,7 @@
     for (const n of all) {
       const def = DEFS[n.type]; if (!def.poll) continue;
       let r = null; try { r = def.poll(n, T, env); } catch (e) {}
-      if (r != null) { n._ran = nowMs(); fire(n, r); }
+      if (r != null) { n._ran = nowMs(); if (PERF) perfAdd(n, 0, true); fire(n, r); }
     }
     if (timers.length) {
       const due = timers.filter((x) => x.at <= nowMs());
@@ -637,7 +691,7 @@
         const def = DEFS[n.type]; if (!def.handle || !(Array.isArray(def.on) ? def.on.includes(e.kind) : def.on === e.kind)) continue;
         let r = null; try { r = def.handle(n, e.data, env, e.kind); } catch (err) { console.error(err); }
         if (r == null) continue;
-        n._ran = nowMs();
+        n._ran = nowMs(); if (PERF) perfAdd(n, 0, true);
         if (Array.isArray(r)) r.forEach((i) => fire(n, i)); else fire(n, r);
       }
     }
@@ -663,14 +717,22 @@
   }
 
   /* ================= บันทึก / โหลด / ประวัติ ================= */
+  // อุปกรณ์ที่โหนดใช้ (ไม่รวมรหัสผ่าน — อยู่ในเครื่องเท่านั้น) · เลือก “ทุกอุปกรณ์” = แนบทั้งหมด
+  function devsUsed(lists) {
+    const ids = new Set(); let any = false;
+    lists.forEach((L) => L.forEach((n) => { const d = DEFS[n.type] && DEFS[n.type].params.some((x) => x.kind === 'devsel') && (n.params || n.p || {}).dev; if (d) ids.add(d); else if (d === '' && n.type === 'ev_device') any = true; }));
+    return SH.devices.defs().filter((d) => any || ids.has(d.id) || ids.has(d.name));
+  }
   function serialize(forHistory) {
     // นิยามสัญญาณที่ไฟล์นี้ใช้ แนบไปด้วย → เปิดไฟล์ .json ที่อื่นได้สัญญาณครบ
     const used = [...new Set([...state.nodes.values()].filter(isSigNode).map((n) => n.params.name))].map(sigDef).filter(Boolean);
     const mcs = forHistory ? [] : macrosUsed(new Set([...state.nodes.values()].map((n) => n.type)));
+    const devs = forHistory || !SH || !SH.devices ? [] : devsUsed([[...state.nodes.values()], ...mcs.map((m) => m.graph.nodes || [])]);
     return {
       app: 'SoundNode', v: 4, author: 'น้ำ กรวิชญ์', preset: state.preset,
       ...(used.length && !forHistory ? { signals: used.map(normSig) } : {}),
       ...(mcs.length ? { macros: mcs } : {}),
+      ...(devs.length ? { devices: devs } : {}),
       vars: state.vars.map((v) => { const o = normVar(v); if (forHistory) delete o.value; return o; }),
       nodes: [...state.nodes.values()].map((n) => ({ id: n.id, type: n.type, x: n.x, y: n.y, title: n.title, params: n.params })),
       conns: state.conns.map((c) => [c.from, c.fp, c.to, c.tp]),
@@ -725,7 +787,7 @@
     renderInfo(); markPreset();
     if (d.view) { Object.assign(state.view, d.view); applyView(); drawWires(); } else requestAnimationFrame(() => fitView());
     persistDocs(); renderTabs(); updateDock(); closeHelp();
-    if (!userPaused && ctx.state !== 'running') ctx.resume();
+    wakeAudio();
   }
   function switchDoc(i) {
     if (i === docs.cur || !docs.list[i]) return;
@@ -777,15 +839,15 @@
   const ftList = $('#ftlist');
   function renderTabs() {
     if (!ftList || closed) return;               // index.html รุ่นเก่า (ยังไม่มีแถบแท็บ)
-    const live = ctx.state === 'running';
-    // ไฟเขียว = กำลังทำงาน (หลายแท็บพร้อมกันได้) · จุดเทา = เปิดอยู่แต่ปิดเสียง · วงโปร่ง = ยังไม่ได้เปิด
+    const live = running;
+    // ไฟเขียว = กำลังทำงาน (หลายแท็บพร้อมกันได้) · จุดเทา = เปิดอยู่แต่หยุดไว้ · วงโปร่ง = ยังไม่ได้เปิด
     const tabs = SH ? SH.tabs().map((t) => (t.id === DOC_ID ? { ...t, live } : t))
       : docs.list.map((d, i) => ({ id: i, name: d.name, cur: i === docs.cur, loaded: i === docs.cur, live: i === docs.cur && live }));
     ftList.innerHTML = '';
     tabs.forEach((d, i) => {
       const on = d.cur;
       const t = el('div', 'ftab' + (on ? ' on' : '') + (d.loaded ? ' loaded' : '') + (d.live ? ' live' : '') + (d.kind === 'ui' ? ' ui' : d.kind === 'macro' ? ' macro' : ''));
-      t.title = (d.live ? '● กำลังทำงานอยู่' : d.loaded ? '● เปิดอยู่ (ปิดเสียง)' : SH ? 'ยังไม่ได้เปิด — คลิกเพื่อเปิดและเริ่มทำงาน' : 'หยุดอยู่ — คลิกเพื่อเปิดและเริ่มทำงาน')
+      t.title = (d.live ? '● กำลังทำงานอยู่' : d.loaded ? '● เปิดอยู่ แต่หยุดไว้ (กด ▶ รัน)' : 'ยังไม่ได้เปิด — คลิกเพื่อเปิด')
         + ' — ' + d.name + (on ? ' · ดับเบิลคลิกเพื่อเปลี่ยนชื่อ' : '');
       t.innerHTML = '<i class="run"></i><span class="ftn"></span><button class="ftx" title="ปิดแท็บ">×</button>';
       const nm = t.querySelector('.ftn'); nm.textContent = d.name;
@@ -853,6 +915,7 @@
     });
     for (const [name, c] of auto) sigIn.push({ name, params: Array.from({ length: c }, (_, i) => ({ name: 'ค่า ' + (i + 1), type: 'any' })) });
     mergeSigDefs(sigIn);
+    if (Array.isArray(data.devices) && SH && SH.devices) SH.devices.merge(data.devices);   // อุปกรณ์ที่ไฟล์นี้ใช้
     // จุดเชื่อมผสมที่ติดมากับไฟล์/การทดลอง → เพิ่มเข้าโปรเจกต์ (ถ้ายังไม่มี) แล้วลงทะเบียนชนิดโหนด
     if (Array.isArray(data.macros) && data.macros.length) macroAdd(data.macros);
     MC.register(macroList());
@@ -941,7 +1004,8 @@
         cv.classList.add('hot');
         cv.addEventListener('pointerdown', (ev) => {
           ev.stopPropagation(); ev.preventDefault();
-          if (ctx.state !== 'running' && !userPaused) ctx.resume();
+          if (!running) { toast(STOPPED); return; }
+          wakeAudio();
           cv.setPointerCapture(ev.pointerId);
           def.onView(n, ...at(ev), 'down', env);
           const up = (e2) => { cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); def.onView(n, ...at(e2), 'up', env); };
@@ -1061,6 +1125,7 @@
     } else if (d.kind === 'button') {
       const bt = el('button', 'evbtn wide'); bt.textContent = d.text || 'กด';
       bt.addEventListener('click', () => {
+        if (!running && (!d.act || d.act === 'test')) { toast(STOPPED); return; }
         if (!d.act) return fireNow(n, 0);
         if (n.audio[d.act]) n.audio[d.act](n); else if (typeof DEFS[n.type][d.act] === 'function') DEFS[n.type][d.act](n, env);
         if (d.act === 'restart' && !n.params.play && !n.driven.has('play')) { setParam(n, 'play', true, false); n.ctl.play && n.ctl.play(true); }
@@ -1090,12 +1155,41 @@
           fi.click();
           return;
         }
-        if (ctx.state !== 'running') ctx.resume();
+        wakeAudio();
         setParam(n, 'file', val, true); paint(val);
         log('เลือกไฟล์เสียง ' + val, 'sys', n);
       });
       n.ctl[d.key] = paint;
       r.appendChild(sel);
+    } else if (d.kind === 'devsel') {
+      // อุปกรณ์ของโปรเจกต์ (เก็บเป็นรหัส เปลี่ยนชื่ออุปกรณ์แล้วโหนดยังใช้ได้) · ต่อสตริงชื่ออุปกรณ์เข้ามาได้
+      const sel = el('select', 'dd wide'), DV = SH && SH.devices;
+      const fill = () => {
+        const L = DV ? DV.list() : [], on = n.driven.has(d.key), ref = on ? String(n.pe[d.key] ?? '') : n.params[d.key], hit = on && DV ? DV.find(ref) : null, cur = hit ? hit.id : ref;
+        sel.innerHTML = '';
+        const add = (v, t) => { const o = el('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+        if (d.any) add('', '— ทุกอุปกรณ์ USB / ออนไลน์ —');
+        if (!L.some((x) => x.id === cur) && (cur || !d.any)) add(cur || '', cur ? (on ? cur : 'อุปกรณ์') + ' (ไม่พบ)' : '— เลือกอุปกรณ์ —');
+        L.forEach((x) => add(x.id, x.name));
+        if (SH && !SH.player) add('__mgr', '⚙ จัดการ / เพิ่มอุปกรณ์…');
+        sel.value = cur || '';
+      };
+      fill(); n.refreshDev = fill; n.ctl[d.key] = fill;
+      sel.addEventListener('change', () => {
+        if (sel.value === '__mgr') { fill(); try { window.parent.SN_HUB.open('devices', n.params[d.key]); } catch (e) {} return; }
+        setParam(n, d.key, sel.value, true);
+      });
+      r.appendChild(sel);
+    } else if (d.kind === 'devsig') {
+      // ชื่อสัญญาณ: พิมพ์เอง หรือเลือกจากที่อุปกรณ์เคยส่งมา
+      const tx = el('input', 'txt wide'), dl = el('datalist'); tx.type = 'text'; tx.value = v; tx.spellcheck = false; dl.id = 'dl-' + n.id; tx.setAttribute('list', dl.id); tx.setAttribute('autocomplete', 'off');
+      tx.placeholder = d.def === '' ? 'ทุกสัญญาณ' : 'เช่น ปุ่ม';
+      tx.addEventListener('focus', () => { const DV = SH && SH.devices, D = DV && DV.find(n.pe.dev); dl.innerHTML = ''; (n.type === 'dev_send' ? (D && /pointer|tilt/.test(D.kind) ? ['สั่น'] : []) : D ? DV.sigs(D.id) : []).forEach((s) => { const o = el('option'); o.value = s; dl.appendChild(o); }); });
+      tx.addEventListener('input', () => setParam(n, d.key, tx.value, false));
+      tx.addEventListener('change', () => setParam(n, d.key, tx.value.trim(), true));
+      stopKeys(tx);
+      n.ctl[d.key] = (x) => { if (document.activeElement !== tx) tx.value = x == null ? '' : x; };
+      r.append(tx, dl);
     } else if (d.kind === 'sigdef') {
       // เลือกสัญญาณของโปรเจกต์ (สร้างใหม่ได้จากที่นี่)
       const sel = el('select', 'dd wide');
@@ -1185,15 +1279,15 @@
     cs.forEach((c, i) => {
       const r = el('div', 'prm case');
       const lab = el('label'); lab.textContent = `${i + 1} · ${sym}`;
-      const num = el('input', 'num wide'); num.type = 'number'; num.step = 'any'; num.value = c;
-      num.addEventListener('change', () => { const x = parseFloat(num.value); if (isNaN(x)) { num.value = cs[i]; return; } cs[i] = x; save('แก้ค่าของสาขา ' + (i + 1)); });
+      const num = el('input', 'num wide'), lt = n.params.mode === 'lt'; num.type = lt ? 'number' : 'text'; num.step = 'any'; num.value = c; num.spellcheck = false; if (!lt) num.placeholder = 'ตัวเลข หรือข้อความ';
+      num.addEventListener('change', () => { const s = num.value.trim(), x = s !== '' && isFinite(s) ? +s : lt ? NaN : s; if (Number.isNaN(x)) { num.value = cs[i]; return; } cs[i] = x; save('แก้ค่าของสาขา ' + (i + 1)); });
       stopKeys(num);
       r.append(lab, num, makePort('out', 'x' + (i + 1)));
       box.appendChild(r);
     });
     const ctl = el('div', 'casectl');
     const add = el('button', 'cbtn', '+ เพิ่มสาขา'), rm = el('button', 'cbtn', '− ลบสาขา');
-    add.addEventListener('click', () => { cs.push(cs.length ? cs[cs.length - 1] + 1 : 1); rebuildNode(n); save('เพิ่มสาขา'); });
+    add.addEventListener('click', () => { const z = cs[cs.length - 1]; cs.push(!cs.length ? 1 : typeof z === 'number' ? z + 1 : ''); rebuildNode(n); save('เพิ่มสาขา'); });
     rm.addEventListener('click', () => {
       if (!cs.length) return;
       const p = 'x' + cs.length;
@@ -1231,14 +1325,14 @@
   async function loadAudioFile(n, f, quiet) {
     if (f.size > 200e6) { toast('ไฟล์ใหญ่เกินไป (เกิน 200 MB)'); return; }
     try {
-      if (ctx.state !== 'running') ctx.resume();
+      wakeAudio();
       const buf = await window.SN_AUDIO.put(ctx, f.name, await f.arrayBuffer());
       if (!alive(n)) return;
       setParam(n, 'file', f.name, !quiet);
       n.ctl.file && n.ctl.file(f.name);
       if (!n.params.play) { setParam(n, 'play', true, false); n.ctl.play && n.ctl.play(true); }
       const msg = `เปิดไฟล์เสียง ${f.name} (${buf.duration.toFixed(1)} วินาที · ${buf.numberOfChannels === 1 ? 'โมโน' : 'สเตอริโอ'} · ${(buf.sampleRate / 1000).toFixed(1)} kHz)`;
-      toast('♪ ' + msg); log(msg, 'sys', n);
+      toast('♪ ' + msg); log(msg, 'sys', n); touch();
     } catch (e) {
       toast('อ่านไฟล์นี้ไม่ได้ — ลองไฟล์ mp3 หรือ wav'); log('อ่านไฟล์เสียง ' + f.name + ' ไม่ได้: ' + (e.message || e), 'error', n);
     }
@@ -1395,6 +1489,7 @@
 
   let wireEls = new Map();
   function drawWires() {
+    touch();
     let s = '';
     if (orderDirty) computeOrder();
     for (const c of state.conns) {
@@ -2024,15 +2119,15 @@
       return;
     }
     // ปุ่มลัดของปุ่มบนจอ UI (กลุ่มควบคุม UI) → อีเวนต์ “เมื่อกลุ่มควบคุม UI เกิดผล” ในทุกไฟล์
-    const uiHit = !e.repeat && k.length === 1 && SH && SH.uiKey ? SH.uiKey(k) : false;
+    const uiHit = !e.repeat && k.length === 1 && (running || (SH && SH.tabs().some((t) => t.live))) && SH && SH.uiKey ? SH.uiKey(k) : false;
     // อีเวนต์ “เมื่อกดแป้นพิมพ์” มาก่อนคีย์ลัด
-    if (!e.repeat && [...state.nodes.values()].some((n) => n.type === 'ev_key' && String(n.params.key).toLowerCase() === k)) {
+    if (running && !e.repeat && [...state.nodes.values()].some((n) => n.type === 'ev_key' && String(n.params.key).toLowerCase() === k)) {
       keyEvents.push(k); e.preventDefault(); return;
     }
     if (uiHit) { e.preventDefault(); return;
     }
     // โหนดที่ใช้แป้นพิมพ์เอง (เช่น เปียโนย่อส่วน) → แป้นนั้นไม่ทำคีย์ลัดเดิม
-    if ([...state.nodes.values()].some((n) => DEFS[n.type].grabKey && DEFS[n.type].grabKey(n, k))) { e.preventDefault(); return; }
+    if (running && [...state.nodes.values()].some((n) => DEFS[n.type].grabKey && DEFS[n.type].grabKey(n, k))) { e.preventDefault(); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && state.sel.size) { removeNodes(state.sel); e.preventDefault(); }
     else if (k === 'f') fitView();
     else if (k === 'l') setFlow(!state.flow);
@@ -2043,7 +2138,7 @@
     else if (k === 'p') openReport();
     else if (k === 'v') showVars(varWin.hidden);
     else if (e.key === 'Escape') { closeMenu(); closePop(); closeHelp(); selectOnly(null); }
-    else if (e.key === ' ') { e.preventDefault(); togglePower(); }
+    else if (e.key === ' ') { e.preventDefault(); if (!e.repeat) setRun(!running); }
     else if (/^[0-9]$/.test(e.key)) { const P = PRESETS[e.key === '0' ? 9 : +e.key - 1]; if (P) applyPreset(P.id); }
   });
 
@@ -2182,7 +2277,7 @@
   const fmtDur = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
   function startRec() {
     if (rec.on) return;
-    if (ctx.state !== 'running') { userPaused = false; ctx.resume(); }
+    if (!running) setRun(true); else wakeAudio();
     rec.chunks = [[], []]; rec.len = 0;
     rec.sp = ctx.createScriptProcessor(4096, 2, 2);
     rec.sink = ctx.createGain(); rec.sink.gain.value = 0;
@@ -2206,7 +2301,7 @@
     rec.sp.disconnect(); rec.sink.disconnect(); rec.sp.onaudioprocess = null;
     const secs = rec.len / ctx.sampleRate;
     if (discard) { log('ยกเลิกการอัดเสียง', 'sys'); return; }
-    if (secs < 0.2) { toast('ยังไม่มีเสียงที่อัดไว้ — เปิดเสียง (Space) แล้วลองใหม่'); return; }
+    if (secs < 0.2) { toast('ยังไม่มีเสียงที่อัดไว้ — กด ▶ รัน (Space) แล้วลองใหม่'); return; }
     const name = fileBase() + '.wav';
     download(encodeWav(rec.chunks, rec.len, ctx.sampleRate), name);
     rec.chunks = [[], []];
@@ -2903,29 +2998,27 @@ window.addEventListener('load', function () {
     requestAnimationFrame(() => { fitView(); });
     flushSave(); markClean(); nameDocFromPreset();
     log('โหลดการทดลอง “' + P.title + '”', 'sys');
-    if (!userPaused && ctx.state !== 'running') ctx.resume();
+    wakeAudio();
   }
 
   /* ================= แถบบน ================= */
   const btnPower = $('#power');
-  let userPaused = false;
   function updatePower() {
-    const on = ctx.state === 'running';
-    btnPower.classList.toggle('on', on);
-    btnPower.querySelector('.lbl').textContent = on ? 'เสียงเปิดอยู่' : '▶ เริ่มเสียง';
-    $('#sr').textContent = `${(ctx.sampleRate / 1000).toFixed(1)} kHz · ${on ? 'ทำงาน' : 'หยุด'}`;
+    btnPower.classList.toggle('on', running);
+    btnPower.querySelector('.lbl').textContent = running ? '■ หยุด' : '▶ รัน';
+    btnPower.title = running ? 'หยุดกราฟทั้งหมด: เสียง อีเวนต์ ตัวจับเวลา (Space)' : 'รันกราฟ: เริ่มจากอีเวนต์ “เริ่มทำงาน” (Space) · ขณะหยุดแก้กราฟได้โดยไม่มีอะไรทำงาน';
+    btnPower.setAttribute('aria-pressed', String(running));
+    canvas.classList.toggle('stopped', !running);
+    $('#sr').textContent = `${(ctx.sampleRate / 1000).toFixed(1)} kHz · ${running ? 'ทำงาน' : 'หยุด'}`;
     if (closed) return;
-    if (SH) SH.report(DOC_ID, on);
+    if (SH) SH.report(DOC_ID, running);
     renderTabs();
   }
-  function togglePower() {
-    if (ctx.state === 'running') { userPaused = true; ctx.suspend(); }
-    else { userPaused = false; ctx.resume(); }
-  }
-  ctx.onstatechange = updatePower;
-  btnPower.addEventListener('click', togglePower);
+  ctx.onstatechange = () => { if (!running && ctx.state === 'running') ctx.suspend(); };   // เบราว์เซอร์เปิดเสียงให้เอง → คงสถานะหยุด
+  btnPower.addEventListener('click', () => { setRun(!running); btnPower.blur(); });
+  // รันอยู่แต่เบราว์เซอร์ยังไม่ให้ออกเสียง (เช่น ถูกสั่งรันจากแท็บอื่น) → แตะครั้งถัดไปเปิดเสียง
   window.addEventListener('pointerdown', (e) => {
-    if (!userPaused && ctx.state === 'suspended' && !btnPower.contains(e.target)) ctx.resume();
+    if (!btnPower.contains(e.target)) wakeAudio();
   }, { capture: true });
 
   $('#master').addEventListener('input', (e) => master.gain.setTargetAtTime(+e.target.value, ctx.currentTime, 0.02));
@@ -2970,20 +3063,44 @@ window.addEventListener('load', function () {
     if (closed) return;
     lastFrame = nowMs();
     tick++;
+    if (!running) { idleFrame(); perfFrame(lastFrame); requestAnimationFrame(frame); return; }
     evaluate(ctx.currentTime, tick);
     for (const n of state.nodes.values()) {
       if (!n.view) continue;
+      const t0 = PERF ? nowMs() : 0;
       try { DEFS[n.type].draw(n, n.view.g, n.view.W, n.view.H, ctx, tick); } catch (e) { console.error(e); }
+      if (PERF) perfAdd(n, nowMs() - t0);
     }
     updateFlow(tick);
     drawMonitor(tick);
+    perfFrame(lastFrame);
     requestAnimationFrame(frame);
+  }
+  // หยุดอยู่: ไม่คำนวณและไม่มีอีเวนต์ · วาดใหม่เฉพาะช่วงสั้น ๆ หลังแก้กราฟ (กราฟตอบสนองของฟิลเตอร์ ช่องที่ต่อสาย ป้ายค่าบนเส้น)
+  function idleFrame() {
+    if (settle <= 0) return;
+    settle--; updateFlow(tick);
+    if (tick % 6 === 0) {
+      if (orderDirty) computeOrder();
+      for (const n of order) {
+        const def = DEFS[n.type];
+        try {
+          applyInputs(n);
+          if (n.uiDirty) { for (const k of n.driven) n.ctl[k] && n.ctl[k](n.pe[k]); n.uiDirty = false; }
+          if (n.readout && def.readout) n.readout.innerHTML = def.readout(n);
+          if (n.view) def.draw(n, n.view.g, n.view.W, n.view.H, ctx, tick);
+        } catch (e) { console.error(e); }
+      }
+      syncVarsUI(); renderLocals();
+    }
+    drawMonitor(tick);
   }
   // แท็บที่ซ่อนอยู่ (เบราว์เซอร์ไม่วาดภาพให้) ยังต้องคำนวณ อีเวนต์ และตัวจับเวลาต่อ → ทำงานโดยไม่วาด
   setInterval(() => {
-    if (closed || nowMs() - lastFrame < 150) return;
-    tick++;
+    if (closed || !running || nowMs() - lastFrame < 150) return;
+    tick++; const t0 = nowMs();
     try { evaluate(ctx.currentTime, tick); } catch (e) { console.error(e); }
+    perfFrame(t0);
   }, 50);
 
   window.addEventListener('resize', () => drawWires());
@@ -3293,6 +3410,7 @@ window.addEventListener('load', function () {
   requestAnimationFrame(() => { fitView(); drawWires(); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => drawWires());
   requestAnimationFrame(frame);
+  if (SH && SH.player && SH.started()) setRun(true);          // แอปที่ส่งออก: กรอบที่โหลดเสร็จหลังผู้ใช้กดเริ่ม
   // ลิงก์ตรงไปยังการทดลอง เช่น index.html?preset=studio
   try { const q = new URLSearchParams(location.search).get('preset'); if (q && PRESETS.some((p) => p.id === q)) applyPreset(q); } catch (e) {}
 
@@ -3331,16 +3449,25 @@ window.addEventListener('load', function () {
   window.SN_onUi = (what, data) => {
     if (closed) return;
     if (what === 'doc') for (const n of state.nodes.values()) if (n.refreshUi) n.refreshUi();
+    if (what === 'press' && !uiWin.hidden && SH && SH.get(DOC_ID) && SH.current && SH.current().id === DOC_ID && !SH.tabs().some((t) => t.live)) toast(STOPPED);
     if (what === 'press') { if (uiScr && !uiWin.hidden) uiScr.flash(data.ctrl); return; }
     uiRefresh();
   };
   function receiveUi(d) { if (!closed) env.emit('uigroup', d); }
+  let hasDevEv = false, devEvAt = -1;                    // ไฟล์ที่ไม่มีโหนดรอฟังอุปกรณ์ ไม่ต้องเข้าคิว
+  function receiveDevice(d) {
+    if (closed || !running) return;
+    if (devEvAt !== tick) { devEvAt = tick; hasDevEv = [...state.nodes.values()].some((n) => n.type === 'ev_device'); }
+    if (hasDevEv && busEvents.length < 190) env.emit('device', d);
+  }
+  function onDevices() { if (!closed) for (const n of state.nodes.values()) if (n.refreshDev) n.refreshDev(); }
+  function reveal(id) { const n = state.nodes.get(id); if (n) { selectOnly(id); centerOn(n); } }
   try { if (localStorage.getItem('soundnode.uiwin') === '1') showUiWin(true); } catch (e) {}
 
   try { if (localStorage.getItem('soundnode.varwin') === '1' && !(SH && SH.player)) showVars(true); } catch (e) {}
 
   window.SoundNode = {
-    state, ctx, applyPreset, fitView, addNode, connect, env, receiveUi, showUiWin, showVars, paintTitles, setRightTab, exportFile, saveProject, saveUi, openPicker, toast, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
+    state, ctx, setRun, isRunning: () => running, applyPreset, fitView, addNode, connect, env, receiveUi, receiveDevice, onDevices, reveal, perfRead, perfOff: () => { PERF = null; }, showUiWin, showVars, paintTitles, setRightTab, exportFile, saveProject, saveUi, openPicker, toast, setFlow, collapseSel, newMacro, openMacro, logs: () => logs.slice(-30).map((e) => `[${e.level}] ${e.msg}`), undo, redo, hist, setSelection, copySel, paste, setPanels, panels, docs, newDoc, switchDoc, closeDoc,
     docId: DOC_ID, serialize: () => serialize(),
     keyEvent: (type, k) => { if (!closed) env.emit(type, k); },   // แอปที่ส่งออก: ส่งแป้นพิมพ์จากหน้าหลักเข้ากราฟ
     onSignals: (r) => onSignalsChanged(r), receiveSignal, sigDefs, markClean: () => { markClean(); updateDock(); },

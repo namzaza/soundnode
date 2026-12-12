@@ -97,7 +97,9 @@
     V.sel = null; renderAll();
   }
   document.querySelectorAll('.umode button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.m)));
+  let ranBy = null;                                        // ไฟล์กราฟที่โหมดทดลองใช้เป็นคนสั่งรัน → ออกจากโหมดแล้วหยุดให้
   function setMode(m) {
+    if (SH && SH.runAll) { if (m === 'run' && !ranBy) ranBy = SH.runAll(true); else if (m !== 'run' && ranBy) { SH.runAll(false, ranBy); ranBy = null; } }
     V.mode = m;
     document.querySelectorAll('.umode button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
     document.body.classList.toggle('running', m === 'run');

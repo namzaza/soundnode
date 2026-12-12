@@ -19,7 +19,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } },
     del(k) { try { localStorage.removeItem(k); } catch (e) {} },
   };
-  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map(), signals: [], macros: [], folders: [] };   // folders = โฟลเดอร์ของจุดเชื่อมผสม (รวมโฟลเดอร์ว่าง)
+  const S = { list: [], cur: null, project: 'โปรเจกต์ของฉัน', frames: new Map(), live: new Map(), signals: [], macros: [], folders: [], devices: [] };   // folders = โฟลเดอร์ของจุดเชื่อมผสม (รวมโฟลเดอร์ว่าง)
 
   /* ---------- โหลดแท็บที่เปิดค้างไว้ (ย้ายข้อมูลจากรุ่นก่อนให้อัตโนมัติ) ---------- */
   const saved = ls.get(TABS_KEY);
@@ -29,6 +29,7 @@
     if (Array.isArray(saved.signals)) S.signals = saved.signals;
     if (Array.isArray(saved.macros)) S.macros = saved.macros;
     if (Array.isArray(saved.folders)) S.folders = saved.folders;
+    if (Array.isArray(saved.devices)) S.devices = saved.devices;
     S.list = S.list.filter((d) => d.kind !== 'macro' || S.macros.some((m) => m.uid === d.mid));
     if (!S.list.length) { const id = newId(); S.list.push({ id, name: 'ไฟล์ใหม่ 1', named: false, kind: 'graph' }); S.cur = id; }
   } else {
@@ -44,7 +45,7 @@
     }
   }
   if (!S.list.some((d) => d.id === S.cur)) S.cur = S.list[0].id;
-  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list, signals: S.signals, macros: S.macros, folders: S.folders });
+  const persist = () => ls.set(TABS_KEY, { cur: S.cur, project: S.project, list: S.list, signals: S.signals, macros: S.macros, folders: S.folders, devices: S.devices });
   persist();
 
   /* ---------- หน้าจอ: กรอบของแต่ละแท็บซ้อนกัน แสดงทีละกรอบ (กรอบที่ซ่อนยังทำงานต่อ) ---------- */
@@ -61,7 +62,7 @@
     // ไฟล์กราฟ → index.html · ไฟล์ “การจัดการ กลุ่มควบคุม UI” → ui.html
     f.src = location.pathname.replace(/[^/]*$/, (byId(id) || {}).kind === 'ui' ? 'ui.html' : 'index.html') + '?embed=' + encodeURIComponent(id) + (firstPreset ? '&preset=' + encodeURIComponent(firstPreset) : '');
     firstPreset = null;
-    f.addEventListener('load', () => { f._loaded = true; checkFrame(id, f); if (id === S.cur) focusCur(); renderAll(); });
+    f.addEventListener('load', () => { f._loaded = true; try { DEV.watch(f.contentWindow); } catch (e) {} checkFrame(id, f); if (id === S.cur) focusCur(); renderAll(); });
     host.appendChild(f); S.frames.set(id, f);
     return f;
   }
@@ -110,7 +111,15 @@
   function uiRtNow() { const d = uiDocNow(); if (!d) return null; if (!UI.rt) UI.rt = UIK.initRt(d); return UI.rt; }
   function uiNotify(what, data) { for (const id of S.frames.keys()) { try { const w = win(id); w && w.SN_onUi && w.SN_onUi(what, data); } catch (e) {} } }
   function macroNotify(fromId) { for (const id of S.frames.keys()) { if (id === fromId) continue; try { const w = win(id); w && w.SN_onMacros && w.SN_onMacros(); } catch (e) {} } hubTouch(); }
-  const hubTouch = () => { if (window.SN_HUB) window.SN_HUB.touch(); };   // หน้าต่างของเมนู ☰ ที่เปิดอยู่ → วาดใหม่
+  const hubTouch = (what) => { if (window.SN_HUB) window.SN_HUB.touch(what); };   // หน้าต่างของเมนู ☰ ที่เปิดอยู่ → วาดใหม่
+  /* ---------- อุปกรณ์ (js/devices.js): เชื่อมต่อที่หน้านี้ที่เดียว แล้วส่งสัญญาณให้ทุกไฟล์ที่เปิดอยู่ ---------- */
+  const eachApp = (fn) => { for (const id of S.frames.keys()) { try { const a = app(id); if (a) fn(a, id); } catch (e) {} } };
+  const DEV = window.SN_DEVICES.create({
+    onSignal: (d) => eachApp((a) => a.receiveDevice && a.receiveDevice(d)),
+    onChange() { S.devices = DEV.defs(); persist(); eachApp((a) => a.onDevices && a.onDevices()); hubTouch('devices'); },
+    onStatus: () => hubTouch('devices'),
+  });
+  DEV.load(S.devices);
   function nextName(base) { let k = 1; while (S.list.some((d) => d.name === base + ' ' + k)) k++; return base + ' ' + k; }
 
   /* ---------- ฐานข้อมูลไฟล์เสียง (ที่เดียวกับ AudioStore ใน nodes.js) ---------- */
@@ -163,6 +172,8 @@
     tabs: () => S.list.map((d) => ({ id: d.id, kind: d.kind || 'graph', name: d.name, named: d.named, cur: d.id === S.cur, loaded: S.frames.has(d.id), live: !!S.live.get(d.id) })),
     get: (id) => byId(id),
     get project() { return S.project; },
+    appOf: (id) => app(id),
+    devices: DEV,
     /* สัญญาณของโปรเจกต์: นิยามเก็บที่นี่ที่เดียว ทุกกรอบอ่านร่วมกัน · ส่งสัญญาณ = กระจายไปทุกไฟล์ที่เปิดอยู่ */
     signals: () => S.signals,
     setSignals(list, renames) {
@@ -179,11 +190,17 @@
       let k = 0; const from = (byId(fromId) || {}).name;
       for (const id of S.frames.keys()) {
         if (id === fromId) continue;
-        try { const a = app(id); if (a && a.receiveSignal) { a.receiveSignal(name, JSON.parse(JSON.stringify(vals)), from); k++; } } catch (e) {}
+        try { const a = app(id); if (a && a.receiveSignal && a.receiveSignal(name, JSON.parse(JSON.stringify(vals)), from)) k++; } catch (e) {}
       }
       return k;
     },
     report(id, live) { if (S.live.get(id) === live) return; S.live.set(id, live); renderAll(); },
+    // รัน/หยุดทุกไฟล์ที่เปิดอยู่ (หรือเฉพาะ ids) → คืนรหัสไฟล์ที่สถานะเปลี่ยน
+    runAll(on, ids) {
+      const ch = [];
+      for (const id of ids || [...S.frames.keys()]) { try { const a = app(id); if (a && a.setRun && a.isRunning() !== !!on) { a.setRun(on); ch.push(id); } } catch (e) {} }
+      return ch;
+    },
     switchTo(id) { if (id !== S.cur) show(id); },
     newDoc(name, data, kind) {
       const id = newId();
@@ -326,7 +343,7 @@
         return { name: d.name, named: d.named, ...(d.orig ? { orig: true } : {}), kind: d.kind || 'graph', data: data || ls.get(DOC(d.id)) || (d.kind === 'ui' ? UIK.blankDoc() : BLANK()) };
       });
       const audio = await audioFor(JSON.stringify([files, S.macros]));
-      return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: Math.max(0, S.list.filter((d) => d.kind !== 'macro').findIndex((d) => d.id === S.cur)), signals: S.signals, macros: S.macros, folders: S.folders, files, audio };
+      return { app: 'SoundNode', kind: 'project', v: 1, name: nm, author: 'น้ำ กรวิชญ์', saved: new Date().toISOString(), cur: Math.max(0, S.list.filter((d) => d.kind !== 'macro').findIndex((d) => d.id === S.cur)), signals: S.signals, macros: S.macros, folders: S.folders, devices: DEV.defs(), files, audio };
     },
     toDataURL,
     /* เปิดไฟล์จากเครื่อง (.snode / .snproj / .snui / .json) — ใช้ตอนดับเบิลคลิกไฟล์ในแอปที่ติดตั้งแล้ว */
@@ -455,6 +472,7 @@
         S.signals = Array.isArray(p.signals) ? p.signals : [];   // ไฟล์ในโปรเจกต์จะเพิ่มนิยามที่ขาดเองตอนเปิด
         S.macros = Array.isArray(p.macros) ? p.macros : [];
         S.folders = Array.isArray(p.folders) ? p.folders : [];
+        DEV.load(p.devices); S.devices = DEV.defs();
         show(S.list[clamp(p.cur | 0, 0, S.list.length - 1)].id);
       }, 0);
       return true;

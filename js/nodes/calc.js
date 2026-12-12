@@ -37,20 +37,22 @@
     readout(n) { return `${(OPS[n.pe.op] || OPS.add)[0]} <b>=</b> ${fmtV(n.vout[0])}`; },
   };
 
+  // ตัวเลขทั้งคู่ → เทียบตัวเลข · มีข้อความ → เทียบตามข้อความ (เท่ากัน / เรียงตามตัวอักษร)
+  const ord = (a, b) => { a = val(a); b = val(b); return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'th'); };
   const CMP = {
-    eq: ['A = B (เท่ากันหรือไม่)', (a, b) => Math.abs(a - b) < 1e-9], ne: ['A ≠ B', (a, b) => Math.abs(a - b) >= 1e-9],
-    gt: ['A > B', (a, b) => a > b], lt: ['A < B', (a, b) => a < b], ge: ['A ≥ B', (a, b) => a >= b], le: ['A ≤ B', (a, b) => a <= b],
+    eq: ['A = B (เท่ากันหรือไม่)', (a, b) => same(a, b)], ne: ['A ≠ B', (a, b) => !same(a, b)],
+    gt: ['A > B', (a, b) => ord(a, b) > 0], lt: ['A < B', (a, b) => ord(a, b) < 0], ge: ['A ≥ B', (a, b) => ord(a, b) >= 0], le: ['A ≤ B', (a, b) => ord(a, b) <= 0],
   };
   DEFS.compare = {
     title: 'เปรียบเทียบ', cat: 'calc',
-    desc: 'เทียบ A กับ B ได้ จริง (1) หรือ เท็จ (0) — ใช้ต่อเข้า “สองสาขา”',
+    desc: 'เทียบ A กับ B (ตัวเลขหรือข้อความ) ได้ จริง (1) หรือ เท็จ (0) — ใช้ต่อเข้า “สองสาขา”',
     inputs: [], outputs: [], vouts: ['ผลลัพธ์'],
     params: [
-      { key: 'a', label: 'ป้อนค่า 1', kind: 'num', def: 0, port: true },
+      { key: 'a', label: 'ป้อนค่า 1', kind: 'anyval', def: 0, port: true, anyval: true },
       { key: 'op', label: 'เงื่อนไข', kind: 'select', def: 'eq', options: Object.entries(CMP).map(([k, v]) => [k, v[0]]) },
-      { key: 'b', label: 'ป้อนค่า 2', kind: 'num', def: 0, port: true },
+      { key: 'b', label: 'ป้อนค่า 2', kind: 'anyval', def: 0, port: true, anyval: true },
     ],
-    compute(n) { return [(CMP[n.pe.op] || CMP.eq)[1](+n.pe.a, +n.pe.b) ? 1 : 0]; },
+    compute(n) { return [(CMP[n.pe.op] || CMP.eq)[1](n.pe.a, n.pe.b) ? 1 : 0]; },
     readout(n) { return `${(CMP[n.pe.op] || CMP.eq)[0].split(' (')[0]} → ${n.vout[0] ? '<b class="yes">จริง</b>' : '<b class="no">เท็จ</b>'}`; },
   };
 
