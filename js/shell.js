@@ -533,6 +533,7 @@
     },
   };
 
-  if (firstPreset && (byId(S.cur).kind || 'graph') !== 'graph') window.SN_SHELL.newDoc(); else show(S.cur);   // ?preset= เปิดได้เฉพาะไฟล์กราฟเสียง
+  // ?preset= (เช่น ลิงก์จากสถาบันนักรังสรรค์) → เปิดในแท็บใหม่เสมอ ไม่ทับงานที่ทำค้างไว้ · ล้างที่อยู่เพื่อไม่ให้รีเฟรชแล้วได้แท็บซ้ำ
+  if (firstPreset) { window.SN_SHELL.newDoc(); try { history.replaceState(null, '', location.pathname); } catch (e) {} } else show(S.cur);
   if (QS.get('open') === 'ui') { window.SN_SHELL.newUiDoc(); try { history.replaceState(null, '', location.pathname); } catch (e) {} }
 })();

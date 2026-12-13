@@ -88,7 +88,8 @@
     item('save', 'บันทึกโปรเจกต์', ui ? '' : 'Ctrl+Shift+S', () => saveProject());
     item('', 'บันทึกโปรเจกต์เป็นไฟล์ใหม่…', '', () => saveProject(true));
     sep();
-    link('help', 'ช่วยเหลือ (YouTube)', HELP_URL);
+    link('help', 'สถาบันนักรังสรรค์ (คู่มือและบทเรียน)', 'academy/index.html');
+    link('', 'ช่วยเหลือ (YouTube)', HELP_URL);
     link('', 'โดย น้ำ กรวิชญ์', AUTHOR_URL);
     m.addEventListener('keydown', (e) => {
       const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!d) return; e.preventDefault();
